@@ -14,12 +14,14 @@ import {
   Terminal,
   Wallet,
 } from 'lucide-react';
+import { X402FederalQuantumPanel } from './X402FederalQuantumPanel';
 
 type ShieldLayerId =
   | 'pq_signing_gate'
   | 'mev_frontrun_shield'
   | 'zero_fake_balance_guard'
-  | 'autonomous_circuit_breaker';
+  | 'autonomous_circuit_breaker'
+  | 'x402_federal_ato_gate';
 
 interface ShieldLayer {
   id: ShieldLayerId;
@@ -480,6 +482,9 @@ export const EagleShieldQuantumSuite: React.FC = () => {
             </span>
           </div>
         </section>
+
+        {/* x402 Protocol Facilitator & 12-Framework US-SQTE Federal Compliance Enclave (1,164/1,164 Controls) */}
+        <X402FederalQuantumPanel />
 
         {/* Live Security & Treasury Audit Log */}
         <section className="bg-[#0D121B] border border-slate-800/80 rounded-lg p-5">

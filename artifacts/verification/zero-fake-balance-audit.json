@@ -1,7 +1,7 @@
 {
   "ok": true,
-  "scannedFilesCount": 244,
+  "scannedFilesCount": 248,
   "violations": [],
-  "sha256ManifestDigest": "b1e1729220afcc7f107ebae9b19b3d05762b846c863cd113df66667a472c9253",
-  "verifiedAt": "2026-11-27T15:52:54.652Z"
+  "sha256ManifestDigest": "efa14ed4ae66a5bf51c2590926afbd8eb23dc2765838e9bd48d2d298ef7779a3",
+  "verifiedAt": "2026-12-01T23:45:28.779Z"
 }

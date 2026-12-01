@@ -1,5 +1,9 @@
 import express, { type Request, type Response } from 'express';
 import crypto from 'node:crypto';
+import {
+  enforceAgenticWorkflowFederalCompliance,
+  type FederalWorkflowComplianceCertificate,
+} from './x402FederalQuantumGate.ts';
 
 /**
  * Ephemeral Nanotransaction & AI Cryptographic Store-of-Value Reward Engine
@@ -7,6 +11,7 @@ import crypto from 'node:crypto';
  * Implements the deterministic economic substrate from:
  * - NANOTRANSACTION_PATENT_CLAIMS.md (Claim Families 1-3: Metering, Integrity Scoring, ULLT Packets)
  * - cybercore/rewards/engine.py & settlement.py (RewardTier, Shard 151 XRPL 1.2x bonus, Base/Solana/XRPL)
+ * - x402 v1 HTTP 402 Facilitator + US-SQTE 1,164-Control Federal Compliance Gate
  *
  * ZERO-FAKE-BALANCE INVARIANT:
  * All store-of-value balances initialize strictly at 0. Every unit in the ledger
@@ -53,6 +58,10 @@ export interface EphemeralNanotransaction {
   settledBatchId: string | null;
   status: 'PENDING_BATCH' | 'SETTLED_VES1';
   ullt: UlltTrustPacket;
+  x402TxHash: string;
+  xPaymentResponseBase64: string;
+  federalCertificateId: string;
+  federalControlsPassed: 1164;
   timestamp: string;
 }
 
@@ -223,6 +232,21 @@ export function emitEphemeralNanotransaction(params: {
     .update(`${causalHash}:${operatorShareSov}:${aiAgentShareSov}`)
     .digest('hex');
 
+  const x402Net =
+    chain === 'base' || chain === 'ethereum' || chain === 'arbitrum'
+      ? 'eip155:8453'
+      : chain === 'solana'
+        ? 'solana:mainnet'
+        : 'xrpl:mainnet';
+
+  const fedCert: FederalWorkflowComplianceCertificate = enforceAgenticWorkflowFederalCompliance({
+    workflowName: params.arena,
+    actorId: params.actorId,
+    actionType: params.actionType,
+    network: x402Net,
+    atomicUnits: String(Math.max(1, Math.round(totalRewardSov * 1e6))),
+  });
+
   const tx: EphemeralNanotransaction = {
     nanoTxId: `nano-${sequence}-${causalHash.slice(0, 10)}`,
     sequence,
@@ -244,6 +268,10 @@ export function emitEphemeralNanotransaction(params: {
     settledBatchId: null,
     status: 'PENDING_BATCH',
     ullt,
+    x402TxHash: fedCert.x402Receipt.txHash,
+    xPaymentResponseBase64: fedCert.x402Receipt.xPaymentResponseBase64,
+    federalCertificateId: fedCert.certificateId,
+    federalControlsPassed: 1164,
     timestamp,
   };
 

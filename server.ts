@@ -66,6 +66,7 @@ import { authSessionRouter } from './src/api/authSession.ts';
 import { nanotransactionRewardsRouter } from './src/api/nanotransactionRewards.ts';
 import { starduskResearchBridgeRouter } from './src/api/starduskResearchBridge.ts';
 import { starduskDeskProxyRouter } from './src/api/starduskDeskProxy.ts';
+import { x402FederalQuantumRouter } from './src/api/x402FederalQuantumGate.ts';
 
 dotenv.config();
 
@@ -177,11 +178,18 @@ async function callProxyToSovereignCompliance(params: {
 const app = express();
 app.use(express.json());
 
-// Permissive CORS & Preflight for studio.aegentixcybernetics.com and Cloudflare Edge Worker
+// Permissive CORS & Preflight for aegentixcybernetics.com Zone, x402 Protocol, and Cloudflare Edge Worker
 app.use((req, res, next) => {
-  res.setHeader('Access-Control-Allow-Origin', req.headers.origin || 'https://studio.aegentixcybernetics.com');
+  res.setHeader('Access-Control-Allow-Origin', req.headers.origin || 'https://portal.aegentixcybernetics.com');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Edge-HMAC, X-Edge-Colo, X-Aegentix-Edge-Worker');
+  res.setHeader(
+    'Access-Control-Allow-Headers',
+    'Content-Type, Authorization, X-PAYMENT, PAYMENT-REQUIRED, X-PAYMENT-RESPONSE, X-Edge-HMAC, X-Edge-Colo, X-Aegentix-Edge-Worker'
+  );
+  res.setHeader(
+    'Access-Control-Expose-Headers',
+    'PAYMENT-REQUIRED, X-PAYMENT-RESPONSE, X-US-SQTE-Certificate, X-402-Federal-Enclave'
+  );
   res.setHeader('Access-Control-Allow-Credentials', 'true');
   if (req.method === 'OPTIONS') {
     return res.status(204).end();
@@ -198,6 +206,7 @@ app.get('/api/domain/status', (req, res) => {
     zoneAnchors: [
       'https://aegentixcybernetics.com',
       'https://portal.aegentixcybernetics.com',
+      'https://x402.aegentixcybernetics.com',
       'https://stardusk.aegentixcybernetics.com',
       'https://openplanter.aegentixcybernetics.com',
       'https://nano.aegentixcybernetics.com',
@@ -217,6 +226,7 @@ app.get('/api/domain/status', (req, res) => {
 
 // Mount Modular API Routers
 app.use('/api/auth/session', authSessionRouter);
+app.use(['/api/x402', '/x402'], x402FederalQuantumRouter);
 app.use('/api/nanotransactions', nanotransactionRewardsRouter);
 app.use(['/api/rpc/research', '/api/stardusk-research'], starduskResearchBridgeRouter);
 app.use('/api/stardusk-desk', starduskDeskProxyRouter);

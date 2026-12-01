@@ -29,6 +29,7 @@ interface NanoLedgerPayload {
 const ZONE_HOMEBASE_LINKS = [
   { host: 'aegentixcybernetics.com', label: 'Machine Economy Homebase', url: 'https://aegentixcybernetics.com' },
   { host: 'portal.aegentixcybernetics.com', label: 'Live Sovereign OS & Stardusk Portal', url: 'https://portal.aegentixcybernetics.com' },
+  { host: 'x402.aegentixcybernetics.com', label: 'x402 Facilitator & 1,164-Control ATO Gate', url: 'https://x402.aegentixcybernetics.com' },
   { host: 'stardusk.aegentixcybernetics.com', label: 'Stardusk Space Company', url: 'https://stardusk.aegentixcybernetics.com' },
   { host: 'openplanter.aegentixcybernetics.com', label: 'OpenPlanter RLM VM Spawner', url: 'https://openplanter.aegentixcybernetics.com' },
   { host: 'nano.aegentixcybernetics.com', label: 'Nanotransaction Store-of-Value Edge', url: 'https://nano.aegentixcybernetics.com' },

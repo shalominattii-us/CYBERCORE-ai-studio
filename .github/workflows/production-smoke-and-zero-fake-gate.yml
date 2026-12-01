@@ -50,6 +50,7 @@ jobs:
             /health \
             /api/domain/status \
             /api/auth/session/status \
+            /api/x402/supported \
             /api/nanotransactions/status \
             /api/rpc/research/contract \
             /stardusk-bridge/contract.json \
@@ -75,5 +76,12 @@ jobs:
               exit 1
             fi
           done
+          C402=$(curl -s -o /dev/null -w "%{http_code}" "http://127.0.0.1:3099/api/x402/gated-intelligence")
+          echo "/api/x402/gated-intelligence (no header) -> HTTP ${C402} (expected 402)"
+          [ "$C402" = "402" ]
+          XPAY=$(curl -sS -X POST "http://127.0.0.1:3099/api/x402/mint-test-header" -H "Content-Type: application/json" -d '{}' | node -e "process.stdout.write(JSON.parse(require('fs').readFileSync(0,'utf8')).xPaymentHeader)")
+          C200=$(curl -s -o /dev/null -w "%{http_code}" -H "X-PAYMENT: ${XPAY}" "http://127.0.0.1:3099/api/x402/gated-intelligence")
+          echo "/api/x402/gated-intelligence (with X-PAYMENT) -> HTTP ${C200} (expected 200)"
+          [ "$C200" = "200" ]
           kill $SRV_PID 2>/dev/null || true
-          echo "PASS: All 18 production endpoints & Stardusk Space Company decks returned HTTP 200 OK"
+          echo "PASS: All 21 production endpoints, x402 HTTP 402->200 handshake & Stardusk Space Company decks verified"

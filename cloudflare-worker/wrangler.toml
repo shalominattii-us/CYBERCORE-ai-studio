@@ -47,6 +47,11 @@ pattern = "nano.aegentixcybernetics.com"
 zone_name = "aegentixcybernetics.com"
 custom_domain = true
 
+[[routes]]
+pattern = "x402.aegentixcybernetics.com"
+zone_name = "aegentixcybernetics.com"
+custom_domain = true
+
 [triggers]
 crons = ["*/15 * * * *"]
 
