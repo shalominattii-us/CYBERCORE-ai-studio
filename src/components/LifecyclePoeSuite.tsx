@@ -74,6 +74,8 @@ interface LifecycleProofPayload {
   };
   verdict: {
     existenceProven: boolean;
+    actionableTrade?: boolean;
+    completedPaperCycles?: number;
     nextAction: string;
   };
   persistence?: {
@@ -106,6 +108,7 @@ export const LifecyclePoeSuite: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [running, setRunning] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [allowLivePromotion, setAllowLivePromotion] = useState(false);
 
   const loadLatest = useCallback(async () => {
     try {
@@ -136,7 +139,7 @@ export const LifecyclePoeSuite: React.FC = () => {
       const res = await fetch('/api/lifecycle-poe/run', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ allowLivePromotion: false }),
+        body: JSON.stringify({ allowLivePromotion }),
       });
       if (!res.ok) throw new Error(`Lifecycle run failed (${res.status})`);
       const data = (await res.json()) as LifecycleProofPayload;
@@ -162,7 +165,16 @@ export const LifecyclePoeSuite: React.FC = () => {
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap justify-end">
+          <label className="flex items-center gap-1.5 text-[11px] text-slate-400 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={allowLivePromotion}
+              onChange={(e) => setAllowLivePromotion(e.target.checked)}
+              className="rounded border-slate-600"
+            />
+            Request live promotion (still needs 1000 paper cycles)
+          </label>
           <button
             type="button"
             onClick={() => void loadLatest()}
@@ -271,7 +283,10 @@ export const LifecyclePoeSuite: React.FC = () => {
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             <div className="p-3 rounded-xl border border-slate-800 bg-slate-950/50 space-y-1.5">
               <div className="text-slate-400 font-bold uppercase tracking-wider">Backtest</div>
-              <div>Trades: {proof.backtest.trades.length}</div>
+              <div>
+                Trades:{' '}
+                {Array.isArray(proof.backtest.trades) ? proof.backtest.trades.length : 0}
+              </div>
               <div>Total: {fmtPct(proof.backtest.totalReturnPct)}</div>
               <div>Win rate: {(proof.backtest.winRate * 100).toFixed(1)}%</div>
               <div>Max DD: {proof.backtest.maxDrawdownPct.toFixed(2)}%</div>
@@ -311,8 +326,14 @@ export const LifecyclePoeSuite: React.FC = () => {
             <div className="flex items-center gap-2 text-emerald-300 font-bold">
               <CheckCircle2 className="w-4 h-4" />
               Verdict: {proof.verdict.existenceProven ? 'EXISTENCE PROVEN' : 'INCOMPLETE'}
+              {proof.verdict.actionableTrade ? ' · ACTIONABLE' : ' · HOLD / NO FILL'}
             </div>
             <div className="text-slate-300">{proof.verdict.nextAction}</div>
+            {typeof proof.verdict.completedPaperCycles === 'number' && (
+              <div className="text-slate-500">
+                Paper cycles {proof.verdict.completedPaperCycles}/{proof.liveGate.requiredPaperCycles}
+              </div>
+            )}
             <div className="text-slate-500 break-all">
               {proof.proofId} · {proof.dataSource} · {proof.generatedAt} ({proof.timezoneLabel})
             </div>

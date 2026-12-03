@@ -33,6 +33,8 @@ export interface LifecycleRunInput {
   paperCashUsd?: number;
   orderNotionalUsd?: number;
   allowLivePromotion?: boolean;
+  /** Prior completed paper fills/cycles before this run. */
+  priorPaperCycles?: number;
   dataSource?: string;
 }
 
@@ -152,16 +154,28 @@ export interface LifecycleProof {
   liveGate: LiveGate;
   verdict: {
     existenceProven: boolean;
+    actionableTrade: boolean;
+    completedPaperCycles: number;
     nextAction: string;
   };
 }
 
 const DEFAULT_PAPER_CASH = 100_000;
 const DEFAULT_ORDER_NOTIONAL = 10_000;
-const REQUIRED_PAPER_CYCLES = 1_000;
+export const REQUIRED_PAPER_CYCLES = 1_000;
+/** Shared entry threshold for live strategy and walk-forward backtest (%). */
+export const STRATEGY_THRESHOLD_PCT = 0.25;
+export const STRATEGY_MIN_CONFIDENCE = 0.55;
+/** Floor realized return vol so tiny samples cannot explode z-scores. */
+const MIN_RETURN_VOL = 0.001;
+/** Prefer hourly bars only when last print is within this many ms of latest daily. */
+const HOURLY_MAX_STALENESS_MS = 3 * 24 * 60 * 60 * 1000;
+const RTH_HOURLY_BARS_PER_SESSION = 6;
 
 function round(n: number, digits = 4): number {
-  if (!Number.isFinite(n)) return 0;
+  if (!Number.isFinite(n)) {
+    throw new Error(`round() received non-finite value: ${String(n)}`);
+  }
   const f = 10 ** digits;
   return Math.round(n * f) / f;
 }
@@ -171,6 +185,32 @@ function cleanBars(bars: OhlcvBar[]): OhlcvBar[] {
     .filter((b) => !b.interpolated && Number.isFinite(b.close) && b.close > 0)
     .slice()
     .sort((a, b) => a.beginsAt.localeCompare(b.beginsAt));
+}
+
+function parseBarTime(beginsAt: string): number {
+  const ms = Date.parse(beginsAt);
+  return Number.isFinite(ms) ? ms : Number.NaN;
+}
+
+function hourlyBarsAreUsable(hourly: OhlcvBar[], daily: OhlcvBar[]): boolean {
+  if (hourly.length < 12) return false;
+  const lastHourlyMs = parseBarTime(hourly[hourly.length - 1].beginsAt);
+  if (!Number.isFinite(lastHourlyMs)) return false;
+  const lastDailyMs =
+    daily.length > 0 ? parseBarTime(daily[daily.length - 1].beginsAt) : lastHourlyMs;
+  const referenceMs = Number.isFinite(lastDailyMs) ? Math.max(lastDailyMs, lastHourlyMs) : lastHourlyMs;
+  if (referenceMs - lastHourlyMs > HOURLY_MAX_STALENESS_MS) return false;
+
+  const firstHourlyMs = parseBarTime(hourly[0].beginsAt);
+  if (!Number.isFinite(firstHourlyMs)) return false;
+  const spanMs = lastHourlyMs - firstHourlyMs;
+  // Need roughly two RTH sessions of coverage before trusting hourly path.
+  return spanMs >= 2 * RTH_HOURLY_BARS_PER_SESSION * 60 * 60 * 1000;
+}
+
+function safeVol(raw: number): number {
+  if (!Number.isFinite(raw) || raw < MIN_RETURN_VOL) return MIN_RETURN_VOL;
+  return raw;
 }
 
 function sma(values: number[], window: number): number | null {
@@ -202,12 +242,16 @@ function returnsFromCloses(closes: number[]): number[] {
 export function predict24h(symbol: string, hourlyBars: OhlcvBar[], dailyBars: OhlcvBar[]): Prediction24h {
   const hourly = cleanBars(hourlyBars);
   const daily = cleanBars(dailyBars);
-  const source = hourly.length >= 12 ? hourly : daily;
+  const useHourly = hourlyBarsAreUsable(hourly, daily);
+  const source = useHourly ? hourly : daily;
+  if (source.length < 5) {
+    throw new Error(`predict24h(${symbol}): need at least 5 clean bars`);
+  }
   const closes = source.map((b) => b.close);
   const lastClose = closes[closes.length - 1];
 
-  // Approximate one RTH session as ~6 hourly bars; fall back to 1 daily bar.
-  const barsPerSession = hourly.length >= 12 ? 6 : 1;
+  // RTH ≈ 6.5 hours; use 6 hourly bars as one session when hourly path is selected.
+  const barsPerSession = useHourly ? RTH_HOURLY_BARS_PER_SESSION : 1;
   const oneAgo = closes[Math.max(0, closes.length - 1 - barsPerSession)] ?? lastClose;
   const threeAgo = closes[Math.max(0, closes.length - 1 - barsPerSession * 3)] ?? lastClose;
   const momentum1dPct = ((lastClose / oneAgo) - 1) * 100;
@@ -217,8 +261,7 @@ export function predict24h(symbol: string, hourlyBars: OhlcvBar[], dailyBars: Oh
   const maRaw = sma(recent, Math.min(20, recent.length));
   const ma = Number.isFinite(maRaw as number) ? (maRaw as number) : lastClose;
   const recentReturns = returnsFromCloses(recent).filter((r) => Number.isFinite(r));
-  const volRaw = stdev(recentReturns);
-  const vol = Number.isFinite(volRaw) && volRaw > 1e-12 ? volRaw : 1e-12;
+  const vol = safeVol(stdev(recentReturns));
   const zDenom = vol * Math.max(lastClose, 1e-9);
   const meanReversionZRaw = (lastClose - ma) / zDenom;
   const meanReversionZ = Number.isFinite(meanReversionZRaw) ? meanReversionZRaw : 0;
@@ -231,13 +274,21 @@ export function predict24h(symbol: string, hourlyBars: OhlcvBar[], dailyBars: Oh
     0.45 * momentum1dPct +
     0.25 * momentum3dPct -
     0.3 * Math.max(-3, Math.min(3, meanReversionZ)) * realizedVol24hPct;
-  const expectedReturnPct = round(Number.isFinite(expectedRaw) ? expectedRaw : 0, 4);
+  if (!Number.isFinite(expectedRaw)) {
+    throw new Error(`predict24h(${symbol}): expected return became non-finite`);
+  }
+  const expectedReturnPct = round(expectedRaw, 4);
 
   const signExpected = Math.sign(expectedReturnPct) || 0;
+  // Mean-reversion agrees when price is below MA (z<0) for positive forecasts,
+  // or above MA (z>0) for negative forecasts — i.e. z sign opposes expected.
+  const meanRevAgrees =
+    Math.abs(meanReversionZ) < 0.35 ||
+    (signExpected !== 0 && Math.sign(meanReversionZ) !== signExpected);
   const agreement =
     (Math.sign(momentum1dPct) === signExpected ? 0.35 : 0) +
     (Math.sign(momentum3dPct) === signExpected ? 0.25 : 0) +
-    (Math.sign(-meanReversionZ) === signExpected || Math.abs(meanReversionZ) < 0.35 ? 0.2 : 0);
+    (meanRevAgrees ? 0.2 : 0);
   const magnitudeBoost = Math.min(0.2, Math.abs(expectedReturnPct) / 2);
   const confidenceRaw = Math.min(0.95, 0.35 + agreement + magnitudeBoost);
   const confidence = round(Number.isFinite(confidenceRaw) ? confidenceRaw : 0.35, 4);
@@ -276,8 +327,8 @@ export function decideStrategy(
   orderNotionalUsd: number,
 ): StrategyDecision {
   const entryPrice = prediction.lastClose;
-  const thresholdPct = 0.25;
-  const minConfidence = 0.55;
+  const thresholdPct = STRATEGY_THRESHOLD_PCT;
+  const minConfidence = STRATEGY_MIN_CONFIDENCE;
 
   let side: TradeSide = 'HOLD';
   if (prediction.confidence >= minConfidence && prediction.expectedReturnPct >= thresholdPct) {
@@ -338,14 +389,14 @@ function signalAtIndex(closes: number[], index: number): TradeSide {
   const mom3Pct = (last / threeAgo - 1) * 100;
   const ma = sma(window, Math.min(10, window.length)) ?? last;
   const rets = returnsFromCloses(window.slice(-12)).filter((r) => Number.isFinite(r));
-  const vol = Math.max(1e-12, stdev(rets));
+  const vol = safeVol(stdev(rets));
   const zRaw = (last - ma) / (vol * Math.max(last, 1e-9));
   const z = Number.isFinite(zRaw) ? Math.max(-3, Math.min(3, zRaw)) : 0;
   const realizedVolPct = vol * 100;
   const expectedPct = 0.45 * mom1Pct + 0.25 * mom3Pct - 0.3 * z * realizedVolPct;
   if (!Number.isFinite(expectedPct)) return 'HOLD';
-  if (expectedPct >= 0.35) return 'BUY';
-  if (expectedPct <= -0.35) return 'SELL';
+  if (expectedPct >= STRATEGY_THRESHOLD_PCT) return 'BUY';
+  if (expectedPct <= -STRATEGY_THRESHOLD_PCT) return 'SELL';
   return 'HOLD';
 }
 
@@ -363,7 +414,9 @@ export function runBacktest(dailyBars: OhlcvBar[], startingCash = DEFAULT_PAPER_
     if (side === 'HOLD') continue;
     const entryPrice = closes[i];
     const exitPrice = closes[i + 1];
-    const rawReturn = side === 'BUY' ? exitPrice / entryPrice - 1 : entryPrice / exitPrice - 1;
+    // Arithmetic return for both sides: long (exit/entry-1), short (entry-exit)/entry.
+    const rawReturn =
+      side === 'BUY' ? exitPrice / entryPrice - 1 : (entryPrice - exitPrice) / entryPrice;
     const notional = Math.min(10_000, equity * 0.1);
     const pnlUsd = round(notional * rawReturn, 2);
     equity = round(equity + pnlUsd, 2);
@@ -417,7 +470,7 @@ export function executeShadow(strategy: StrategyDecision): ShadowFill | null {
   const expectedMove =
     strategy.side === 'BUY'
       ? strategy.targetPrice / fillPrice - 1
-      : fillPrice / strategy.targetPrice - 1;
+      : (fillPrice - strategy.targetPrice) / fillPrice;
   const expectedPnlUsd = round(notionalUsd * expectedMove - feeUsd, 2);
 
   return {
@@ -467,15 +520,20 @@ export function executePaper(
         };
       }
     } else {
-      // Short paper inventory for proof — credit proceeds and track short.
+      // Short paper inventory:
+      // - credit sale proceeds to cash
+      // - carry liability as negative marketValue = -shares * mark
+      // Equity at fill ≈ cash + (-notional) ≈ prior cash (fees deducted).
+      // Mark-to-market PnL = shares * (fill - mark).
       const proceeds = shadow.notionalUsd - shadow.feeUsd;
       cash = round(cash + proceeds, 2);
+      const liability = round(-shadow.shares * markPrice, 2);
       position = {
         symbol: strategy.symbol,
         shares: -shadow.shares,
         avgEntry: shadow.fillPrice,
         mark: markPrice,
-        marketValue: round(-shadow.shares * markPrice, 2),
+        marketValue: liability,
         unrealizedPnlUsd: round(shadow.shares * (shadow.fillPrice - markPrice), 2),
       };
       lastFill = {
@@ -487,6 +545,7 @@ export function executePaper(
     }
   }
 
+  // Long: cash residual + mark*shares. Short: cash proceeds + (-mark*shares).
   const equity = round(cash + (position?.marketValue ?? 0), 2);
   return {
     mode: 'PAPER',
@@ -529,21 +588,27 @@ export function runLifecycleProof(input: LifecycleRunInput): LifecycleProof {
   const paperCashUsd = input.paperCashUsd ?? DEFAULT_PAPER_CASH;
   const orderNotionalUsd = input.orderNotionalUsd ?? DEFAULT_ORDER_NOTIONAL;
   const allowLivePromotion = input.allowLivePromotion === true;
+  const priorPaperCycles =
+    typeof input.priorPaperCycles === 'number' && Number.isFinite(input.priorPaperCycles)
+      ? Math.max(0, Math.floor(input.priorPaperCycles))
+      : 0;
   const dataSource = input.dataSource ?? 'fixture';
   const generatedAt = new Date().toISOString();
   const proofId = `poe-${symbol.toLowerCase()}-${generatedAt.replace(/[:.]/g, '-')}`;
 
   const daily = cleanBars(input.dailyBars);
   const hourly = cleanBars(input.hourlyBars);
+  const hourlyUsable = hourlyBarsAreUsable(hourly, daily);
 
   const stages: StageProof[] = [];
   stages.push({
     stage: 'INGEST',
-    ok: daily.length >= 15 && (hourly.length >= 12 || daily.length >= 20),
+    ok: daily.length >= 15 || (hourlyUsable && hourly.length >= 12),
     summary: `Ingested ${daily.length} daily + ${hourly.length} hourly bars for ${symbol}`,
     detail: {
       dailyBars: daily.length,
       hourlyBars: hourly.length,
+      hourlyUsable,
       dataSource,
       firstDaily: daily[0]?.beginsAt ?? null,
       lastDaily: daily[daily.length - 1]?.beginsAt ?? null,
@@ -603,7 +668,10 @@ export function runLifecycleProof(input: LifecycleRunInput): LifecycleProof {
       : { skipped: true, reason: 'HOLD' },
   });
 
-  const paper = executePaper(strategy, shadow, paperCashUsd, prediction.predictedClose);
+  // Mark paper inventory at last tradeable print (entry), not the forecast —
+  // predictedClose stays on the prediction stage so equity isn't immediately P&L'd.
+  const paperMark = strategy.entryPrice;
+  const paper = executePaper(strategy, shadow, paperCashUsd, paperMark);
   stages.push({
     stage: 'PAPER',
     ok: true,
@@ -617,7 +685,9 @@ export function runLifecycleProof(input: LifecycleRunInput): LifecycleProof {
     },
   });
 
-  const liveGate = evaluateLiveGate(allowLivePromotion, shadow ? 1 : 0);
+  const actionableTrade = strategy.side !== 'HOLD' && shadow !== null && paper.lastFill !== null;
+  const completedPaperCycles = priorPaperCycles + (actionableTrade ? 1 : 0);
+  const liveGate = evaluateLiveGate(allowLivePromotion, completedPaperCycles);
   stages.push({
     stage: 'LIVE_GATE',
     ok: liveGate.status === 'BLOCKED' || liveGate.status === 'READY_FOR_PROMOTION',
@@ -649,9 +719,12 @@ export function runLifecycleProof(input: LifecycleRunInput): LifecycleProof {
     liveGate,
     verdict: {
       existenceProven,
-      nextAction:
-        liveGate.status === 'BLOCKED'
-          ? 'Continue paper/shadow cycles; do not promote to Robinhood live yet.'
+      actionableTrade,
+      completedPaperCycles,
+      nextAction: !actionableTrade
+        ? 'Lifecycle path proven with HOLD — no paper cycle incremented; wait for actionable signal.'
+        : liveGate.status === 'BLOCKED'
+          ? `Paper cycle ${completedPaperCycles}/${REQUIRED_PAPER_CYCLES} complete. Continue cycles before Robinhood live.`
           : 'Human confirmation required before any live Robinhood order.',
     },
   };

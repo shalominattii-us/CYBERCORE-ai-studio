@@ -13,6 +13,7 @@ import {
 export const lifecyclePoeRouter = express.Router();
 
 const ARTIFACT_PATH = path.resolve(process.cwd(), 'artifacts', 'lifecycle-poe-proof.json');
+const PAPER_CYCLES_PATH = path.resolve(process.cwd(), 'artifacts', 'lifecycle-poe-paper-cycles.json');
 
 let latestProof: LifecycleProof | null = null;
 
@@ -33,11 +34,44 @@ function persistProof(proof: LifecycleProof): { persisted: boolean; path: string
   }
 }
 
-function parseBars(raw: unknown): OhlcvBar[] | null {
+function readPaperCycles(): number {
+  try {
+    if (!fs.existsSync(PAPER_CYCLES_PATH)) return 0;
+    const raw = JSON.parse(fs.readFileSync(PAPER_CYCLES_PATH, 'utf8')) as {
+      completedPaperCycles?: number;
+    };
+    const n = Number(raw.completedPaperCycles ?? 0);
+    return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function writePaperCycles(completedPaperCycles: number): void {
+  ensureArtifactDir();
+  fs.writeFileSync(
+    PAPER_CYCLES_PATH,
+    `${JSON.stringify(
+      {
+        completedPaperCycles,
+        updatedAt: new Date().toISOString(),
+      },
+      null,
+      2,
+    )}\n`,
+    'utf8',
+  );
+}
+
+function parseBars(raw: unknown): { bars: OhlcvBar[]; skipped: number } | null {
   if (!Array.isArray(raw)) return null;
   const bars: OhlcvBar[] = [];
+  let skipped = 0;
   for (const item of raw) {
-    if (!item || typeof item !== 'object') continue;
+    if (!item || typeof item !== 'object') {
+      skipped += 1;
+      continue;
+    }
     const row = item as Record<string, unknown>;
     const beginsAt = String(row.beginsAt ?? row.begins_at ?? '');
     const open = Number(row.open ?? row.open_price);
@@ -45,7 +79,10 @@ function parseBars(raw: unknown): OhlcvBar[] | null {
     const low = Number(row.low ?? row.low_price);
     const close = Number(row.close ?? row.close_price);
     const volume = Number(row.volume ?? 0);
-    if (!beginsAt || !Number.isFinite(close)) continue;
+    if (!beginsAt || !Number.isFinite(close) || close <= 0) {
+      skipped += 1;
+      continue;
+    }
     bars.push({
       beginsAt,
       open: Number.isFinite(open) ? open : close,
@@ -56,7 +93,7 @@ function parseBars(raw: unknown): OhlcvBar[] | null {
       interpolated: Boolean(row.interpolated),
     });
   }
-  return bars;
+  return { bars, skipped };
 }
 
 /**
@@ -125,14 +162,40 @@ lifecyclePoeRouter.post('/run', (req: Request, res: Response) => {
     typeof body.orderNotionalUsd === 'number' && Number.isFinite(body.orderNotionalUsd)
       ? body.orderNotionalUsd
       : 10_000;
+  if (
+    body.allowLivePromotion !== undefined &&
+    body.allowLivePromotion !== null &&
+    typeof body.allowLivePromotion !== 'boolean'
+  ) {
+    res.status(400).json({
+      error: 'allowLivePromotion must be a boolean when provided',
+    });
+    return;
+  }
   const allowLivePromotion = body.allowLivePromotion === true;
   const requestedSymbol =
     typeof body.symbol === 'string' && body.symbol.trim().length > 0
       ? body.symbol.trim().toUpperCase()
       : null;
 
-  const customDaily = parseBars(body.dailyBars);
-  const customHourly = parseBars(body.hourlyBars);
+  const customDailyParsed = parseBars(body.dailyBars);
+  const customHourlyParsed = parseBars(body.hourlyBars);
+  if (body.dailyBars !== undefined && customDailyParsed && customDailyParsed.bars.length === 0) {
+    res.status(400).json({
+      error: 'dailyBars contained no valid bars',
+      skipped: customDailyParsed.skipped,
+    });
+    return;
+  }
+  if (body.hourlyBars !== undefined && customHourlyParsed && customHourlyParsed.bars.length === 0) {
+    res.status(400).json({
+      error: 'hourlyBars contained no valid bars',
+      skipped: customHourlyParsed.skipped,
+    });
+    return;
+  }
+  const customDaily = customDailyParsed?.bars ?? null;
+  const customHourly = customHourlyParsed?.bars ?? null;
 
   let selected = {
     symbol: requestedSymbol ?? LIFECYCLE_POE_FIXTURE.symbol,
@@ -159,11 +222,9 @@ lifecyclePoeRouter.post('/run', (req: Request, res: Response) => {
       | null = null;
 
     for (const candidate of LIFECYCLE_POE_UNIVERSE) {
-      const prediction = predict24h(
-        candidate.symbol,
-        [...candidate.hourlyBars],
-        [...candidate.dailyBars],
-      );
+      // Rank on daily bars only so SPY (has hourly) and NVDA/QQQ (daily-only)
+      // share the same 1-session / ~24h forecast horizon during selection.
+      const prediction = predict24h(candidate.symbol, [], [...candidate.dailyBars]);
       const strategy = decideStrategy(prediction, orderNotionalUsd);
       const score = Math.abs(prediction.expectedReturnPct) * prediction.confidence;
       scanNotes.push({
@@ -196,6 +257,7 @@ lifecyclePoeRouter.post('/run', (req: Request, res: Response) => {
     }
   }
 
+  const priorPaperCycles = readPaperCycles();
   const proof = runLifecycleProof({
     symbol: selected.symbol,
     dailyBars: selected.dailyBars,
@@ -203,15 +265,24 @@ lifecyclePoeRouter.post('/run', (req: Request, res: Response) => {
     paperCashUsd,
     orderNotionalUsd,
     allowLivePromotion,
+    priorPaperCycles,
     dataSource: selected.dataSource,
   });
 
+  writePaperCycles(proof.verdict.completedPaperCycles);
   latestProof = proof;
   const persistence = persistProof(proof);
 
   res.json({
     ...proof,
     universeScan: scanNotes,
+    barParse:
+      customDailyParsed || customHourlyParsed
+        ? {
+            dailySkipped: customDailyParsed?.skipped ?? 0,
+            hourlySkipped: customHourlyParsed?.skipped ?? 0,
+          }
+        : undefined,
     persistence,
   });
 });
