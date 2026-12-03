@@ -7,6 +7,7 @@ import {
   predict24h,
   runLifecycleProof,
   runUniverseSignalStream,
+  slimSignalStreamReport,
   type LifecycleProof,
   type OhlcvBar,
   type UniverseSignalStreamReport,
@@ -301,15 +302,8 @@ lifecyclePoeRouter.post('/run', (req: Request, res: Response) => {
 function persistStream(report: UniverseSignalStreamReport): { persisted: boolean; path: string } {
   try {
     ensureArtifactDir();
-    // Slim artifact: drop full HOLD rows from disk copy to keep size sane; API returns full.
-    const slim = {
-      ...report,
-      stream: report.stream.filter((s) => s.side !== 'HOLD' || s.outcome === 'OPEN'),
-      perSymbol: report.perSymbol.map((p) => ({
-        ...p,
-        signals: p.signals.filter((s) => s.side !== 'HOLD' || s.outcome === 'OPEN'),
-      })),
-    };
+    // Slim on disk; in-memory latestStream keeps the full report for API responses.
+    const slim = slimSignalStreamReport(report);
     fs.writeFileSync(STREAM_ARTIFACT_PATH, `${JSON.stringify(slim, null, 2)}\n`, 'utf8');
     return { persisted: true, path: STREAM_ARTIFACT_PATH };
   } catch (err) {

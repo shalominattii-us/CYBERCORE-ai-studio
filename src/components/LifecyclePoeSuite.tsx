@@ -156,7 +156,7 @@ function sideClass(side: string): string {
   return 'text-slate-300 border-slate-600/50 bg-slate-800/60';
 }
 
-function outcomeClass(outcome: string): string {
+function outcomeClass(outcome: StreamSignalRow['outcome'] | string): string {
   if (outcome === 'WIN') return 'text-emerald-300';
   if (outcome === 'LOSS') return 'text-rose-300';
   if (outcome === 'OPEN') return 'text-cyan-300';

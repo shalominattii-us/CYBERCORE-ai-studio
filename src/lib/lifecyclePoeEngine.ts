@@ -959,6 +959,20 @@ export function runSequentialTradeTest(
   };
 }
 
+/** Drop HOLD rows from persisted/stream artifacts while keeping OPEN forecasts. */
+export function slimSignalStreamReport(
+  report: UniverseSignalStreamReport,
+): UniverseSignalStreamReport {
+  return {
+    ...report,
+    stream: report.stream.filter((s) => s.side !== 'HOLD' || s.outcome === 'OPEN'),
+    perSymbol: report.perSymbol.map((p) => ({
+      ...p,
+      signals: p.signals.filter((s) => s.side !== 'HOLD' || s.outcome === 'OPEN'),
+    })),
+  };
+}
+
 /**
  * Universe-wide steady signal stream: sequential trade test per symbol,
  * then a chronological feed of every forecast/trade decision.
