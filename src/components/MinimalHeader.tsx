@@ -43,6 +43,7 @@ export const MinimalHeader: React.FC<MinimalHeaderProps> = ({
     { id: 'COMPLIANCE_AUDIT_CHAIN', label: 'Audit Chain', tag: 'HMAC' },
     { id: 'MT5_MOBILE_EA', label: 'MT5 Mobile', tag: 'No-VPS' },
     { id: 'ALPACA_MCP_BOT', label: 'Alpaca MCP', tag: 'Paper' },
+    { id: 'LIFECYCLE_POE', label: '24h Lifecycle', tag: 'PoE' },
     { id: 'FORMAL_VERIFICATION', label: 'Lean 4 Proof', tag: 'Gate' },
     { id: 'AI_ECOSYSTEM_HUB', label: 'AI Hub', tag: '10 Tools' },
     { id: 'JARVIS_BUILDER', label: 'Jarvis Dial Out', tag: ':8081' },

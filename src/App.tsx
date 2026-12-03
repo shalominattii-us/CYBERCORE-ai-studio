@@ -65,6 +65,7 @@ import { BotHqWarRoom } from './components/BotHqWarRoom';
 import { ComplianceAuditViewer } from './components/ComplianceAuditViewer';
 import { Mt5MobileEaSuite } from './components/Mt5MobileEaSuite';
 import { AlpacaMcpBotSuite } from './components/AlpacaMcpBotSuite';
+import { LifecyclePoeSuite } from './components/LifecyclePoeSuite';
 import { FormalVerificationSuite } from './components/FormalVerificationSuite';
 import { AiEcosystemHubSuite } from './components/AiEcosystemHubSuite';
 import { WaveSurferTreasurySuite } from './components/WaveSurferTreasurySuite';
@@ -321,7 +322,7 @@ export default function App() {
     return 'STARDUST_COCKPIT';
   };
 
-  const [centerTab, setCenterTabState] = useState<'STARDUST_COCKPIT' | 'OPENPLANTER_STUDIO' | 'PRISM_SWARM' | 'VIBE_CODE_LAB' | 'COINBASE_CHAMPIONSHIP' | 'WAVE_SURFER_TREASURY' | 'EAGLE_SHIELD_QUANTUM' | 'SOVEREIGN_OS_CORE' | 'BOT_HQ' | 'CLOUDFLARE_EDGE_WORKER' | 'COMPLIANCE_AUDIT_CHAIN' | 'MT5_MOBILE_EA' | 'ALPACA_MCP_BOT' | 'FORMAL_VERIFICATION' | 'AI_ECOSYSTEM_HUB' | 'PORTAL_LANDING' | 'JARVIS_BUILDER' | 'LIVE_TELEMETRY' | 'AEGENTIS_OS' | 'HERDR' | 'ROG_CREATOR_SYSTEM' | 'DEVICE_SANDBOX_MAPPING' | 'CYBERNETICS' | 'AEGIS_CIPHER' | 'ENDPOINT_SECURITY' | 'OODA_LOOP' | 'TOP_SIGNALS' | 'SYMPHONY' | 'AGENT_MESH' | 'AUTOHEDGE' | 'RISK_DASHBOARD' | 'GOOGLE_DRIVE' | 'GMAIL' | 'HEATMAP' | 'MOLTBOOK' | 'RESEARCHER' | 'META_COGNITIVE' | 'SPACE_BUNNY_ALPHA' | 'ALL_FEEDS' | 'LEDGER' | 'HALO_CE_VISOR' | 'USER_PROFILE_MAP' | 'AGENTS_OF_CHAOS' | 'SOVEREIGN_COMMAND' | 'FAA_SOV_LICENSE' | 'SOVEREIGN_PORTAL' | 'OMNICYBERDEX' | 'HEALTHCARE_NET' | 'FEDERAL_CRYPTO' | 'PINNACLE_DERIVATIVES' | 'TRADING_COMMAND' | 'PORTFOLIO_GROWTH_PLAN' | 'DAG_FEDERAL_NODE_STATUS' | 'GOV_OPPORTUNITIES' | 'AGENTIC_AMERICA' | 'CYBERGYM_PROGRESSION' | 'GITHUB_FORGE' | 'KOLIBRI_PLATFORM' | 'NEXUS_REGISTRY' | 'ZERO_CAP_FLYWHEEL' | 'SOVEREIGN_ORIGIN_NODE' | 'ANTI_TRAFFICKING_SENTINEL' | 'XAMAN_REVENUE_BRIDGE'>(getInitialTab);
+  const [centerTab, setCenterTabState] = useState<'STARDUST_COCKPIT' | 'OPENPLANTER_STUDIO' | 'PRISM_SWARM' | 'VIBE_CODE_LAB' | 'COINBASE_CHAMPIONSHIP' | 'WAVE_SURFER_TREASURY' | 'EAGLE_SHIELD_QUANTUM' | 'SOVEREIGN_OS_CORE' | 'BOT_HQ' | 'CLOUDFLARE_EDGE_WORKER' | 'COMPLIANCE_AUDIT_CHAIN' | 'MT5_MOBILE_EA' | 'ALPACA_MCP_BOT' | 'LIFECYCLE_POE' | 'FORMAL_VERIFICATION' | 'AI_ECOSYSTEM_HUB' | 'PORTAL_LANDING' | 'JARVIS_BUILDER' | 'LIVE_TELEMETRY' | 'AEGENTIS_OS' | 'HERDR' | 'ROG_CREATOR_SYSTEM' | 'DEVICE_SANDBOX_MAPPING' | 'CYBERNETICS' | 'AEGIS_CIPHER' | 'ENDPOINT_SECURITY' | 'OODA_LOOP' | 'TOP_SIGNALS' | 'SYMPHONY' | 'AGENT_MESH' | 'AUTOHEDGE' | 'RISK_DASHBOARD' | 'GOOGLE_DRIVE' | 'GMAIL' | 'HEATMAP' | 'MOLTBOOK' | 'RESEARCHER' | 'META_COGNITIVE' | 'SPACE_BUNNY_ALPHA' | 'ALL_FEEDS' | 'LEDGER' | 'HALO_CE_VISOR' | 'USER_PROFILE_MAP' | 'AGENTS_OF_CHAOS' | 'SOVEREIGN_COMMAND' | 'FAA_SOV_LICENSE' | 'SOVEREIGN_PORTAL' | 'OMNICYBERDEX' | 'HEALTHCARE_NET' | 'FEDERAL_CRYPTO' | 'PINNACLE_DERIVATIVES' | 'TRADING_COMMAND' | 'PORTFOLIO_GROWTH_PLAN' | 'DAG_FEDERAL_NODE_STATUS' | 'GOV_OPPORTUNITIES' | 'AGENTIC_AMERICA' | 'CYBERGYM_PROGRESSION' | 'GITHUB_FORGE' | 'KOLIBRI_PLATFORM' | 'NEXUS_REGISTRY' | 'ZERO_CAP_FLYWHEEL' | 'SOVEREIGN_ORIGIN_NODE' | 'ANTI_TRAFFICKING_SENTINEL' | 'XAMAN_REVENUE_BRIDGE'>(getInitialTab);
 
   useEffect(() => {
     const onRouteJarvis = () => setCenterTab('JARVIS_BUILDER');
@@ -710,6 +711,7 @@ export default function App() {
     'COMPLIANCE_AUDIT_CHAIN',
     'MT5_MOBILE_EA',
     'ALPACA_MCP_BOT',
+    'LIFECYCLE_POE',
     'FORMAL_VERIFICATION',
     'AI_ECOSYSTEM_HUB',
     'DEVICE_SANDBOX_MAPPING',
@@ -916,6 +918,11 @@ export default function App() {
             {/* TAB CONTENT: Claude + Alpaca MCP Paper Trading Bot */}
             {centerTab === 'ALPACA_MCP_BOT' && (
               <AlpacaMcpBotSuite />
+            )}
+
+            {/* TAB CONTENT: 24h Prediction Lifecycle Proof of Existence */}
+            {centerTab === 'LIFECYCLE_POE' && (
+              <LifecyclePoeSuite />
             )}
 
             {/* TAB CONTENT: AlphaProof Code Formal Verification Gatekeeper (Lean 4) */}
