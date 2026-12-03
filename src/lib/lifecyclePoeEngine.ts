@@ -729,3 +729,285 @@ export function runLifecycleProof(input: LifecycleRunInput): LifecycleProof {
     },
   };
 }
+
+// ---------------------------------------------------------------------------
+// Steady signal stream + sequential (back-to-back) trade test
+// ---------------------------------------------------------------------------
+
+export type StreamOutcome = 'WIN' | 'LOSS' | 'FLAT' | 'OPEN' | 'HOLD';
+
+export interface StreamSignal {
+  sequence: number;
+  symbol: string;
+  asOf: string;
+  /** Next-session exit bar date when realized; null if still OPEN. */
+  exitAsOf: string | null;
+  expectedReturnPct: number;
+  predictedClose: number;
+  confidence: number;
+  side: TradeSide;
+  entryPrice: number;
+  projectedTarget: number;
+  projectedStop: number;
+  sizeUsd: number;
+  sizeShares: number;
+  exitPrice: number | null;
+  realizedReturnPct: number | null;
+  pnlUsd: number | null;
+  equityAfterUsd: number | null;
+  outcome: StreamOutcome;
+  /** Did next close move in the projected direction (toward target)? */
+  projectionHit: boolean | null;
+  rationale: string[];
+}
+
+export interface SequentialTradeTestReport {
+  mode: 'SEQUENTIAL_BACK_TO_BACK';
+  symbol: string;
+  generatedAt: string;
+  barsUsed: number;
+  warmupBars: number;
+  startingCashUsd: number;
+  orderNotionalUsd: number;
+  signals: StreamSignal[];
+  actionableCount: number;
+  holdCount: number;
+  openCount: number;
+  winRate: number;
+  projectionHitRate: number;
+  avgRealizedReturnPct: number;
+  totalReturnPct: number;
+  endingEquityUsd: number;
+  maxDrawdownPct: number;
+  equityCurve: Array<{ asOf: string; equityUsd: number }>;
+  latestForecast: StreamSignal | null;
+}
+
+export interface UniverseSignalStreamReport {
+  mode: 'UNIVERSE_SIGNAL_STREAM';
+  generatedAt: string;
+  timezoneLabel: 'America/Denver';
+  dataSource: string;
+  startingCashUsd: number;
+  orderNotionalUsd: number;
+  perSymbol: SequentialTradeTestReport[];
+  /** Chronological merge of all actionable + open signals across the universe. */
+  stream: StreamSignal[];
+  totals: {
+    actionableCount: number;
+    holdCount: number;
+    openCount: number;
+    winRate: number;
+    projectionHitRate: number;
+    avgRealizedReturnPct: number;
+  };
+}
+
+const STREAM_WARMUP_BARS = 15;
+
+/**
+ * Rolling 24h forecasts on daily bars with sequential back-to-back realization:
+ * signal at close[i] → exit at close[i+1]. No lookahead — each forecast only
+ * sees bars[0..i]. The final bar emits an OPEN forecast (projection only).
+ */
+export function runSequentialTradeTest(
+  symbol: string,
+  dailyBars: OhlcvBar[],
+  options?: {
+    startingCashUsd?: number;
+    orderNotionalUsd?: number;
+    warmupBars?: number;
+  },
+): SequentialTradeTestReport {
+  const bars = cleanBars(dailyBars);
+  const startingCashUsd = options?.startingCashUsd ?? DEFAULT_PAPER_CASH;
+  const orderNotionalUsd = options?.orderNotionalUsd ?? DEFAULT_ORDER_NOTIONAL;
+  const warmupBars = Math.max(STREAM_WARMUP_BARS, options?.warmupBars ?? STREAM_WARMUP_BARS);
+  const generatedAt = new Date().toISOString();
+
+  const signals: StreamSignal[] = [];
+  const equityCurve: Array<{ asOf: string; equityUsd: number }> = [];
+  let equity = startingCashUsd;
+  let peak = startingCashUsd;
+  let maxDrawdownPct = 0;
+  let sequence = 0;
+
+  for (let i = warmupBars - 1; i < bars.length; i += 1) {
+    const history = bars.slice(0, i + 1);
+    // Daily-only path keeps the rolling horizon consistent (1 session ≈ 24h).
+    const prediction = predict24h(symbol, [], history);
+    const strategy = decideStrategy(prediction, orderNotionalUsd);
+    sequence += 1;
+
+    const hasExit = i < bars.length - 1;
+    const exitBar = hasExit ? bars[i + 1] : null;
+    const exitPrice = exitBar?.close ?? null;
+
+    let realizedReturnPct: number | null = null;
+    let pnlUsd: number | null = null;
+    let outcome: StreamOutcome = 'HOLD';
+    let projectionHit: boolean | null = null;
+    let equityAfterUsd: number | null = null;
+
+    if (strategy.side === 'HOLD') {
+      outcome = 'HOLD';
+      equityAfterUsd = round(equity, 2);
+    } else if (!hasExit || exitPrice == null) {
+      outcome = 'OPEN';
+      equityAfterUsd = null;
+    } else {
+      const rawReturn =
+        strategy.side === 'BUY'
+          ? exitPrice / strategy.entryPrice - 1
+          : (strategy.entryPrice - exitPrice) / strategy.entryPrice;
+      realizedReturnPct = round(rawReturn * 100, 4);
+      const notional = Math.min(strategy.sizeUsd || orderNotionalUsd, equity * 0.25);
+      pnlUsd = round(notional * rawReturn, 2);
+      equity = round(equity + pnlUsd, 2);
+      equityAfterUsd = equity;
+      peak = Math.max(peak, equity);
+      const dd = peak > 0 ? ((peak - equity) / peak) * 100 : 0;
+      maxDrawdownPct = Math.max(maxDrawdownPct, dd);
+
+      if (Math.abs(realizedReturnPct) < 0.01) outcome = 'FLAT';
+      else if (realizedReturnPct > 0) outcome = 'WIN';
+      else outcome = 'LOSS';
+
+      projectionHit =
+        strategy.side === 'BUY' ? exitPrice >= strategy.entryPrice : exitPrice <= strategy.entryPrice;
+    }
+
+    const signal: StreamSignal = {
+      sequence,
+      symbol,
+      asOf: bars[i].beginsAt,
+      exitAsOf: exitBar?.beginsAt ?? null,
+      expectedReturnPct: prediction.expectedReturnPct,
+      predictedClose: prediction.predictedClose,
+      confidence: prediction.confidence,
+      side: strategy.side,
+      entryPrice: strategy.entryPrice,
+      projectedTarget: strategy.targetPrice,
+      projectedStop: strategy.stopPrice,
+      sizeUsd: strategy.sizeUsd,
+      sizeShares: strategy.sizeShares,
+      exitPrice: exitPrice != null ? round(exitPrice, 4) : null,
+      realizedReturnPct,
+      pnlUsd,
+      equityAfterUsd,
+      outcome,
+      projectionHit,
+      rationale: prediction.rationale,
+    };
+    signals.push(signal);
+
+    if (equityAfterUsd != null) {
+      equityCurve.push({ asOf: bars[i].beginsAt.slice(0, 10), equityUsd: equityAfterUsd });
+    }
+  }
+
+  const actionable = signals.filter((s) => s.side !== 'HOLD');
+  const realized = actionable.filter(
+    (s) => s.outcome === 'WIN' || s.outcome === 'LOSS' || s.outcome === 'FLAT',
+  );
+  const wins = realized.filter((s) => s.outcome === 'WIN').length;
+  const projectionScored = realized.filter((s) => s.projectionHit !== null);
+  const projectionHits = projectionScored.filter((s) => s.projectionHit === true).length;
+  const realizedReturns = realized
+    .map((s) => s.realizedReturnPct)
+    .filter((n): n is number => typeof n === 'number' && Number.isFinite(n));
+
+  const latestForecast =
+    [...signals].reverse().find((s) => s.outcome === 'OPEN' || s.side !== 'HOLD') ??
+    signals[signals.length - 1] ??
+    null;
+
+  return {
+    mode: 'SEQUENTIAL_BACK_TO_BACK',
+    symbol,
+    generatedAt,
+    barsUsed: bars.length,
+    warmupBars,
+    startingCashUsd,
+    orderNotionalUsd,
+    signals,
+    actionableCount: actionable.length,
+    holdCount: signals.filter((s) => s.outcome === 'HOLD').length,
+    openCount: signals.filter((s) => s.outcome === 'OPEN').length,
+    winRate: realized.length === 0 ? 0 : round(wins / realized.length, 4),
+    projectionHitRate:
+      projectionScored.length === 0 ? 0 : round(projectionHits / projectionScored.length, 4),
+    avgRealizedReturnPct:
+      realizedReturns.length === 0
+        ? 0
+        : round(realizedReturns.reduce((a, b) => a + b, 0) / realizedReturns.length, 4),
+    totalReturnPct: round(((equity / startingCashUsd) - 1) * 100, 4),
+    endingEquityUsd: round(equity, 2),
+    maxDrawdownPct: round(maxDrawdownPct, 4),
+    equityCurve,
+    latestForecast,
+  };
+}
+
+/**
+ * Universe-wide steady signal stream: sequential trade test per symbol,
+ * then a chronological feed of every forecast/trade decision.
+ */
+export function runUniverseSignalStream(
+  universe: Array<{ symbol: string; dailyBars: OhlcvBar[] }>,
+  options?: {
+    startingCashUsd?: number;
+    orderNotionalUsd?: number;
+    dataSource?: string;
+  },
+): UniverseSignalStreamReport {
+  const generatedAt = new Date().toISOString();
+  const startingCashUsd = options?.startingCashUsd ?? DEFAULT_PAPER_CASH;
+  const orderNotionalUsd = options?.orderNotionalUsd ?? DEFAULT_ORDER_NOTIONAL;
+  const perSymbol = universe.map((u) =>
+    runSequentialTradeTest(u.symbol, u.dailyBars, { startingCashUsd, orderNotionalUsd }),
+  );
+
+  const stream = perSymbol
+    .flatMap((r) => r.signals)
+    .sort((a, b) => {
+      const byDate = a.asOf.localeCompare(b.asOf);
+      if (byDate !== 0) return byDate;
+      return a.symbol.localeCompare(b.symbol);
+    });
+
+  const actionable = stream.filter((s) => s.side !== 'HOLD');
+  const realized = actionable.filter(
+    (s) => s.outcome === 'WIN' || s.outcome === 'LOSS' || s.outcome === 'FLAT',
+  );
+  const wins = realized.filter((s) => s.outcome === 'WIN').length;
+  const projectionScored = realized.filter((s) => s.projectionHit !== null);
+  const projectionHits = projectionScored.filter((s) => s.projectionHit === true).length;
+  const realizedReturns = realized
+    .map((s) => s.realizedReturnPct)
+    .filter((n): n is number => typeof n === 'number' && Number.isFinite(n));
+
+  return {
+    mode: 'UNIVERSE_SIGNAL_STREAM',
+    generatedAt,
+    timezoneLabel: 'America/Denver',
+    dataSource: options?.dataSource ?? 'lifecycle-poe-universe',
+    startingCashUsd,
+    orderNotionalUsd,
+    perSymbol,
+    stream,
+    totals: {
+      actionableCount: actionable.length,
+      holdCount: stream.filter((s) => s.outcome === 'HOLD').length,
+      openCount: stream.filter((s) => s.outcome === 'OPEN').length,
+      winRate: realized.length === 0 ? 0 : round(wins / realized.length, 4),
+      projectionHitRate:
+        projectionScored.length === 0 ? 0 : round(projectionHits / projectionScored.length, 4),
+      avgRealizedReturnPct:
+        realizedReturns.length === 0
+          ? 0
+          : round(realizedReturns.reduce((a, b) => a + b, 0) / realizedReturns.length, 4),
+    },
+  };
+}
+

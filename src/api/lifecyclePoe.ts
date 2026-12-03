@@ -6,16 +6,24 @@ import {
   decideStrategy,
   predict24h,
   runLifecycleProof,
+  runUniverseSignalStream,
   type LifecycleProof,
   type OhlcvBar,
+  type UniverseSignalStreamReport,
 } from '../lib/lifecyclePoeEngine';
 
 export const lifecyclePoeRouter = express.Router();
 
 const ARTIFACT_PATH = path.resolve(process.cwd(), 'artifacts', 'lifecycle-poe-proof.json');
+const STREAM_ARTIFACT_PATH = path.resolve(
+  process.cwd(),
+  'artifacts',
+  'lifecycle-signal-stream.json',
+);
 const PAPER_CYCLES_PATH = path.resolve(process.cwd(), 'artifacts', 'lifecycle-poe-paper-cycles.json');
 
 let latestProof: LifecycleProof | null = null;
+let latestStream: UniverseSignalStreamReport | null = null;
 
 function ensureArtifactDir(): void {
   const dir = path.dirname(ARTIFACT_PATH);
@@ -285,4 +293,93 @@ lifecyclePoeRouter.post('/run', (req: Request, res: Response) => {
         : undefined,
     persistence,
   });
+});
+
+function persistStream(report: UniverseSignalStreamReport): { persisted: boolean; path: string } {
+  try {
+    ensureArtifactDir();
+    // Slim artifact: drop full HOLD rows from disk copy to keep size sane; API returns full.
+    const slim = {
+      ...report,
+      stream: report.stream.filter((s) => s.side !== 'HOLD' || s.outcome === 'OPEN'),
+      perSymbol: report.perSymbol.map((p) => ({
+        ...p,
+        signals: p.signals.filter((s) => s.side !== 'HOLD' || s.outcome === 'OPEN'),
+      })),
+    };
+    fs.writeFileSync(STREAM_ARTIFACT_PATH, `${JSON.stringify(slim, null, 2)}\n`, 'utf8');
+    return { persisted: true, path: STREAM_ARTIFACT_PATH };
+  } catch {
+    return { persisted: false, path: STREAM_ARTIFACT_PATH };
+  }
+}
+
+/**
+ * GET /api/lifecycle-poe/stream
+ */
+lifecyclePoeRouter.get('/stream', (_req: Request, res: Response) => {
+  if (!latestStream) {
+    try {
+      if (fs.existsSync(STREAM_ARTIFACT_PATH)) {
+        latestStream = JSON.parse(
+          fs.readFileSync(STREAM_ARTIFACT_PATH, 'utf8'),
+        ) as UniverseSignalStreamReport;
+      }
+    } catch {
+      // ignore
+    }
+  }
+  if (!latestStream) {
+    res.status(404).json({
+      error: 'No signal stream yet. POST /api/lifecycle-poe/stream first.',
+    });
+    return;
+  }
+  res.json(latestStream);
+});
+
+/**
+ * POST /api/lifecycle-poe/stream
+ * Body optional: { paperCashUsd, orderNotionalUsd, symbol }
+ * Runs sequential back-to-back trade test across the fixture universe
+ * (or a single symbol) and returns the steady signal/forecast stream.
+ */
+lifecyclePoeRouter.post('/stream', (req: Request, res: Response) => {
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const paperCashUsd =
+    typeof body.paperCashUsd === 'number' && Number.isFinite(body.paperCashUsd)
+      ? body.paperCashUsd
+      : 100_000;
+  const orderNotionalUsd =
+    typeof body.orderNotionalUsd === 'number' && Number.isFinite(body.orderNotionalUsd)
+      ? body.orderNotionalUsd
+      : 10_000;
+  const requestedSymbol =
+    typeof body.symbol === 'string' && body.symbol.trim().length > 0
+      ? body.symbol.trim().toUpperCase()
+      : null;
+
+  const universe = requestedSymbol
+    ? LIFECYCLE_POE_UNIVERSE.filter((u) => u.symbol === requestedSymbol)
+    : LIFECYCLE_POE_UNIVERSE;
+
+  if (universe.length === 0) {
+    res.status(400).json({
+      error: `Unknown symbol ${requestedSymbol}. Use one of ${LIFECYCLE_POE_UNIVERSE.map((u) => u.symbol).join(', ')}`,
+    });
+    return;
+  }
+
+  const report = runUniverseSignalStream(
+    universe.map((u) => ({ symbol: u.symbol, dailyBars: [...u.dailyBars] })),
+    {
+      startingCashUsd: paperCashUsd,
+      orderNotionalUsd,
+      dataSource: `${LIFECYCLE_POE_FIXTURE.dataSource}:sequential-stream`,
+    },
+  );
+
+  latestStream = report;
+  const persistence = persistStream(report);
+  res.json({ ...report, persistence });
 });

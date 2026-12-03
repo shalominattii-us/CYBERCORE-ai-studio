@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Lock,
   Play,
+  Radio,
   RefreshCw,
   ShieldAlert,
   Target,
@@ -84,6 +85,58 @@ interface LifecycleProofPayload {
   };
 }
 
+interface StreamSignalRow {
+  sequence: number;
+  symbol: string;
+  asOf: string;
+  exitAsOf: string | null;
+  expectedReturnPct: number;
+  predictedClose: number;
+  confidence: number;
+  side: 'BUY' | 'SELL' | 'HOLD';
+  entryPrice: number;
+  projectedTarget: number;
+  projectedStop: number;
+  exitPrice: number | null;
+  realizedReturnPct: number | null;
+  pnlUsd: number | null;
+  outcome: string;
+  projectionHit: boolean | null;
+}
+
+interface SymbolStreamSummary {
+  symbol: string;
+  actionableCount: number;
+  openCount: number;
+  winRate: number;
+  projectionHitRate: number;
+  totalReturnPct: number;
+  endingEquityUsd: number;
+  maxDrawdownPct: number;
+  latestForecast: StreamSignalRow | null;
+}
+
+interface SignalStreamPayload {
+  mode: string;
+  generatedAt: string;
+  timezoneLabel: string;
+  dataSource: string;
+  perSymbol: SymbolStreamSummary[];
+  stream: StreamSignalRow[];
+  totals: {
+    actionableCount: number;
+    holdCount: number;
+    openCount: number;
+    winRate: number;
+    projectionHitRate: number;
+    avgRealizedReturnPct: number;
+  };
+  persistence?: {
+    persisted: boolean;
+    path: string;
+  };
+}
+
 function fmtPct(n: number): string {
   const sign = n > 0 ? '+' : '';
   return `${sign}${n.toFixed(3)}%`;
@@ -103,26 +156,42 @@ function sideClass(side: string): string {
   return 'text-slate-300 border-slate-600/50 bg-slate-800/60';
 }
 
+function outcomeClass(outcome: string): string {
+  if (outcome === 'WIN') return 'text-emerald-300';
+  if (outcome === 'LOSS') return 'text-rose-300';
+  if (outcome === 'OPEN') return 'text-cyan-300';
+  if (outcome === 'FLAT') return 'text-amber-300';
+  return 'text-slate-500';
+}
+
 export const LifecyclePoeSuite: React.FC = () => {
   const [proof, setProof] = useState<LifecycleProofPayload | null>(null);
+  const [stream, setStream] = useState<SignalStreamPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [running, setRunning] = useState(false);
+  const [streaming, setStreaming] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [allowLivePromotion, setAllowLivePromotion] = useState(false);
 
   const loadLatest = useCallback(async () => {
     try {
       setErrorMsg(null);
-      const res = await fetch('/api/lifecycle-poe/latest');
-      if (res.status === 404) {
+      const [proofRes, streamRes] = await Promise.all([
+        fetch('/api/lifecycle-poe/latest'),
+        fetch('/api/lifecycle-poe/stream'),
+      ]);
+      if (proofRes.status !== 404) {
+        if (!proofRes.ok) throw new Error(`Failed to load proof (${proofRes.status})`);
+        setProof((await proofRes.json()) as LifecycleProofPayload);
+      } else {
         setProof(null);
-        return;
       }
-      if (!res.ok) throw new Error(`Failed to load proof (${res.status})`);
-      const data = (await res.json()) as LifecycleProofPayload;
-      setProof(data);
+      if (streamRes.status !== 404) {
+        if (!streamRes.ok) throw new Error(`Failed to load stream (${streamRes.status})`);
+        setStream((await streamRes.json()) as SignalStreamPayload);
+      }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to load lifecycle proof');
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to load lifecycle data');
     } finally {
       setLoading(false);
     }
@@ -142,14 +211,39 @@ export const LifecyclePoeSuite: React.FC = () => {
         body: JSON.stringify({ allowLivePromotion }),
       });
       if (!res.ok) throw new Error(`Lifecycle run failed (${res.status})`);
-      const data = (await res.json()) as LifecycleProofPayload;
-      setProof(data);
+      setProof((await res.json()) as LifecycleProofPayload);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Lifecycle run failed');
     } finally {
       setRunning(false);
     }
   };
+
+  const runStream = async () => {
+    setStreaming(true);
+    setErrorMsg(null);
+    try {
+      const res = await fetch('/api/lifecycle-poe/stream', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      if (!res.ok) throw new Error(`Signal stream failed (${res.status})`);
+      setStream((await res.json()) as SignalStreamPayload);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Signal stream failed');
+    } finally {
+      setStreaming(false);
+    }
+  };
+
+  const openForecasts =
+    stream?.stream.filter((s) => s.outcome === 'OPEN' && s.side !== 'HOLD') ?? [];
+  const recentRealized =
+    stream?.stream
+      .filter((s) => s.side !== 'HOLD' && s.outcome !== 'OPEN' && s.outcome !== 'HOLD')
+      .slice(-12)
+      .reverse() ?? [];
 
   return (
     <div className="bg-[#0B0F17] border border-slate-800 rounded-xl overflow-hidden shadow-2xl space-y-4 font-mono text-xs">
@@ -161,7 +255,7 @@ export const LifecyclePoeSuite: React.FC = () => {
           <div>
             <h2 className="text-sm font-bold text-white tracking-wide">24h Prediction Lifecycle PoE</h2>
             <p className="text-[11px] text-slate-400 mt-0.5">
-              Predict → Strategy → Backtest → Shadow → Paper → Live Gate
+              Predict → Strategy → Backtest → Shadow → Paper → Live Gate · Signal stream + sequential trade test
             </p>
           </div>
         </div>
@@ -185,6 +279,15 @@ export const LifecyclePoeSuite: React.FC = () => {
           </button>
           <button
             type="button"
+            onClick={() => void runStream()}
+            disabled={streaming}
+            className="px-3.5 py-1.5 rounded-lg border border-cyan-500/50 bg-cyan-950/40 hover:bg-cyan-900/50 text-cyan-100 font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+          >
+            {streaming ? <Activity className="w-3.5 h-3.5 animate-pulse" /> : <Radio className="w-3.5 h-3.5" />}
+            Run Signal Stream
+          </button>
+          <button
+            type="button"
             onClick={() => void runProof()}
             disabled={running}
             className="px-3.5 py-1.5 rounded-lg bg-gradient-to-r from-cyan-600 to-emerald-600 hover:from-cyan-500 hover:to-emerald-500 text-slate-950 font-bold flex items-center gap-1.5 shadow-md shadow-cyan-600/20 cursor-pointer disabled:opacity-50"
@@ -201,11 +304,196 @@ export const LifecyclePoeSuite: React.FC = () => {
         </div>
       )}
 
+      {/* Steady signal stream + sequential trade test */}
+      <div className="px-4 sm:px-5 pb-2 space-y-3">
+        <div className="flex items-center gap-2 text-cyan-200 font-bold">
+          <Radio className="w-4 h-4" />
+          Steady Signal Stream · Sequential (back-to-back) trade test
+        </div>
+        {!stream ? (
+          <div className="p-4 rounded-xl border border-slate-800 bg-slate-950/40 text-slate-400 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <span>
+              {loading
+                ? 'Loading stream…'
+                : 'No stream yet. Runs a rolling 24h forecast on every session and realizes the next bar back-to-back.'}
+            </span>
+            <button
+              type="button"
+              onClick={() => void runStream()}
+              disabled={streaming}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-700 hover:bg-cyan-600 text-white font-bold cursor-pointer disabled:opacity-50 shrink-0"
+            >
+              <Radio className="w-3.5 h-3.5" />
+              Generate Stream
+            </button>
+          </div>
+        ) : (
+          <>
+            <div className="grid grid-cols-2 md:grid-cols-5 gap-2">
+              <div className="p-2.5 rounded-lg border border-slate-800 bg-slate-950/50">
+                <div className="text-slate-500 uppercase tracking-wider">Actionable</div>
+                <div className="text-white font-bold text-sm">{stream.totals.actionableCount}</div>
+              </div>
+              <div className="p-2.5 rounded-lg border border-slate-800 bg-slate-950/50">
+                <div className="text-slate-500 uppercase tracking-wider">Win rate</div>
+                <div className="text-white font-bold text-sm">
+                  {(stream.totals.winRate * 100).toFixed(1)}%
+                </div>
+              </div>
+              <div className="p-2.5 rounded-lg border border-slate-800 bg-slate-950/50">
+                <div className="text-slate-500 uppercase tracking-wider">Projection hit</div>
+                <div className="text-white font-bold text-sm">
+                  {(stream.totals.projectionHitRate * 100).toFixed(1)}%
+                </div>
+              </div>
+              <div className="p-2.5 rounded-lg border border-slate-800 bg-slate-950/50">
+                <div className="text-slate-500 uppercase tracking-wider">Avg realized</div>
+                <div className="text-white font-bold text-sm">
+                  {fmtPct(stream.totals.avgRealizedReturnPct)}
+                </div>
+              </div>
+              <div className="p-2.5 rounded-lg border border-slate-800 bg-slate-950/50">
+                <div className="text-slate-500 uppercase tracking-wider">Open forecasts</div>
+                <div className="text-white font-bold text-sm">{stream.totals.openCount}</div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+              {stream.perSymbol.map((sym) => (
+                <div
+                  key={sym.symbol}
+                  className="p-3 rounded-xl border border-slate-800 bg-slate-950/50 space-y-1.5"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-white font-bold">{sym.symbol}</span>
+                    <span className="text-slate-500">
+                      {sym.actionableCount} trades · DD {sym.maxDrawdownPct.toFixed(1)}%
+                    </span>
+                  </div>
+                  <div>
+                    Equity {fmtUsd(sym.endingEquityUsd)} · {fmtPct(sym.totalReturnPct)}
+                  </div>
+                  <div>
+                    Win {(sym.winRate * 100).toFixed(0)}% · Proj hit{' '}
+                    {(sym.projectionHitRate * 100).toFixed(0)}%
+                  </div>
+                  {sym.latestForecast && (
+                    <div className="pt-1 border-t border-slate-800 space-y-0.5">
+                      <div className="text-slate-400">Latest projection</div>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span
+                          className={`px-1.5 py-0.5 rounded border ${sideClass(sym.latestForecast.side)}`}
+                        >
+                          {sym.latestForecast.side}
+                        </span>
+                        <span>{fmtPct(sym.latestForecast.expectedReturnPct)}</span>
+                        <span className="text-slate-500">
+                          tgt {sym.latestForecast.projectedTarget.toFixed(2)} · stop{' '}
+                          {sym.latestForecast.projectedStop.toFixed(2)}
+                        </span>
+                        <span className={outcomeClass(sym.latestForecast.outcome)}>
+                          {sym.latestForecast.outcome}
+                        </span>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+
+            {openForecasts.length > 0 && (
+              <div className="p-3 rounded-xl border border-cyan-500/30 bg-cyan-950/20 space-y-2">
+                <div className="text-cyan-300 font-bold">Open 24h forecasts (awaiting next bar)</div>
+                {openForecasts.map((s) => (
+                  <div
+                    key={`${s.symbol}-${s.asOf}`}
+                    className="flex flex-wrap items-center gap-x-3 gap-y-1 text-slate-200"
+                  >
+                    <span className="font-bold">{s.symbol}</span>
+                    <span className={`px-1.5 py-0.5 rounded border ${sideClass(s.side)}`}>
+                      {s.side}
+                    </span>
+                    <span>{fmtPct(s.expectedReturnPct)}</span>
+                    <span>→ {s.predictedClose.toFixed(2)}</span>
+                    <span className="text-slate-500">
+                      tgt {s.projectedTarget.toFixed(2)} / stop {s.projectedStop.toFixed(2)}
+                    </span>
+                    <span className="text-slate-500">conf {s.confidence.toFixed(2)}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="rounded-xl border border-slate-800 overflow-hidden">
+              <div className="px-3 py-2 bg-slate-950/80 text-slate-400 font-bold uppercase tracking-wider">
+                Recent realized (back-to-back: signal day → next session exit)
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left">
+                  <thead className="text-slate-500 border-b border-slate-800">
+                    <tr>
+                      <th className="px-3 py-1.5 font-medium">Date</th>
+                      <th className="px-3 py-1.5 font-medium">Sym</th>
+                      <th className="px-3 py-1.5 font-medium">Side</th>
+                      <th className="px-3 py-1.5 font-medium">Forecast</th>
+                      <th className="px-3 py-1.5 font-medium">Realized</th>
+                      <th className="px-3 py-1.5 font-medium">PnL</th>
+                      <th className="px-3 py-1.5 font-medium">Hit</th>
+                      <th className="px-3 py-1.5 font-medium">Out</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {recentRealized.map((s) => (
+                      <tr key={`${s.symbol}-${s.asOf}-${s.sequence}`} className="border-b border-slate-900">
+                        <td className="px-3 py-1.5 text-slate-400">{s.asOf.slice(0, 10)}</td>
+                        <td className="px-3 py-1.5 text-white font-bold">{s.symbol}</td>
+                        <td className="px-3 py-1.5">
+                          <span className={`px-1.5 py-0.5 rounded border ${sideClass(s.side)}`}>
+                            {s.side}
+                          </span>
+                        </td>
+                        <td className="px-3 py-1.5">{fmtPct(s.expectedReturnPct)}</td>
+                        <td className="px-3 py-1.5">
+                          {s.realizedReturnPct != null ? fmtPct(s.realizedReturnPct) : '—'}
+                        </td>
+                        <td className="px-3 py-1.5">
+                          {s.pnlUsd != null ? fmtUsd(s.pnlUsd) : '—'}
+                        </td>
+                        <td className="px-3 py-1.5">
+                          {s.projectionHit == null ? '—' : s.projectionHit ? '✓' : '✗'}
+                        </td>
+                        <td className={`px-3 py-1.5 font-bold ${outcomeClass(s.outcome)}`}>
+                          {s.outcome}
+                        </td>
+                      </tr>
+                    ))}
+                    {recentRealized.length === 0 && (
+                      <tr>
+                        <td colSpan={8} className="px-3 py-3 text-slate-500">
+                          No realized actionable trades in stream.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+              <div className="px-3 py-2 text-slate-500 border-t border-slate-800">
+                {stream.generatedAt} ({stream.timezoneLabel}) · {stream.dataSource}
+                {stream.persistence?.persisted ? ` · ${stream.persistence.path}` : ''}
+              </div>
+            </div>
+          </>
+        )}
+      </div>
+
+      <div className="border-t border-slate-800" />
+
+      {/* Single-shot lifecycle PoE */}
       {loading && !proof ? (
         <div className="p-8 text-center text-slate-500">Loading lifecycle status…</div>
       ) : !proof ? (
         <div className="p-8 text-center space-y-3">
-          <p className="text-slate-400">No proof yet. Run the lifecycle against Robinhood SPY bars.</p>
+          <p className="text-slate-400">No single-shot proof yet. Run the lifecycle against Robinhood bars.</p>
           <button
             type="button"
             onClick={() => void runProof()}
@@ -227,26 +515,25 @@ export const LifecyclePoeSuite: React.FC = () => {
               <div className="text-2xl font-black text-white">
                 {fmtPct(proof.prediction.expectedReturnPct)}
               </div>
+              <div className="text-slate-300">
+                {proof.prediction.lastClose.toFixed(2)} → {proof.prediction.predictedClose.toFixed(2)} · conf{' '}
+                {proof.prediction.confidence.toFixed(2)}
+              </div>
+            </div>
+            <div className="p-3 rounded-xl border border-slate-700 bg-slate-900/40 space-y-2">
+              <div className="text-slate-300 font-bold">Strategy</div>
+              <div className="flex items-center gap-2">
+                <span className={`px-2 py-0.5 rounded border font-bold ${sideClass(proof.strategy.side)}`}>
+                  {proof.strategy.side}
+                </span>
+                <span className="text-white">
+                  {proof.strategy.sizeShares} @ {proof.strategy.entryPrice.toFixed(2)}
+                </span>
+              </div>
               <div className="text-slate-400">
-                {proof.prediction.lastClose.toFixed(2)} → {proof.prediction.predictedClose.toFixed(2)}
-              </div>
-              <div className="text-slate-500">
-                Confidence {(proof.prediction.confidence * 100).toFixed(1)}% · {proof.prediction.horizonHours}h
+                tgt {proof.strategy.targetPrice.toFixed(2)} · stop {proof.strategy.stopPrice.toFixed(2)}
               </div>
             </div>
-
-            <div className={`p-3 rounded-xl border space-y-2 ${sideClass(proof.strategy.side)}`}>
-              <div className="font-bold">Strategy · {proof.strategy.side}</div>
-              <div className="text-lg font-black">
-                {proof.strategy.sizeShares} sh · {fmtUsd(proof.strategy.sizeUsd)}
-              </div>
-              <div>
-                Entry {proof.strategy.entryPrice.toFixed(2)} · Target {proof.strategy.targetPrice.toFixed(2)} · Stop{' '}
-                {proof.strategy.stopPrice.toFixed(2)}
-              </div>
-              <div>Conviction {(proof.strategy.conviction * 100).toFixed(1)}%</div>
-            </div>
-
             <div className="p-3 rounded-xl border border-amber-500/30 bg-amber-950/20 space-y-2">
               <div className="flex items-center gap-1.5 text-amber-300 font-bold">
                 <Lock className="w-3.5 h-3.5" />
@@ -334,21 +621,6 @@ export const LifecyclePoeSuite: React.FC = () => {
                 Paper cycles {proof.verdict.completedPaperCycles}/{proof.liveGate.requiredPaperCycles}
               </div>
             )}
-            <div className="text-slate-500 break-all">
-              {proof.proofId} · {proof.dataSource} · {proof.generatedAt} ({proof.timezoneLabel})
-            </div>
-            {proof.persistence?.persisted && (
-              <div className="text-slate-500">Artifact: {proof.persistence.path}</div>
-            )}
-          </div>
-
-          <div className="p-3 rounded-xl border border-slate-800 bg-[#080B10] space-y-1">
-            <div className="text-slate-400 font-bold uppercase tracking-wider mb-1">Prediction rationale</div>
-            {proof.prediction.rationale.map((line) => (
-              <div key={line} className="text-slate-300">
-                • {line}
-              </div>
-            ))}
           </div>
         </div>
       )}
