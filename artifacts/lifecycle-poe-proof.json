@@ -1,6 +1,6 @@
 {
-  "proofId": "poe-nvda-2026-12-03T01-08-04-425Z",
-  "generatedAt": "2026-12-03T01:08:04.425Z",
+  "proofId": "poe-nvda-2026-12-03T01-14-47-842Z",
+  "generatedAt": "2026-12-03T01:14:47.842Z",
   "timezoneLabel": "America/Denver",
   "symbol": "NVDA",
   "dataSource": "robinhood-mcp:get_equity_historicals:universe-best=NVDA",
@@ -12,6 +12,7 @@
       "detail": {
         "dailyBars": 43,
         "hourlyBars": 0,
+        "hourlyUsable": false,
         "dataSource": "robinhood-mcp:get_equity_historicals:universe-best=NVDA",
         "firstDaily": "2026-10-01T00:00:00Z",
         "lastDaily": "2026-12-01T00:00:00Z",
@@ -69,14 +70,14 @@
     {
       "stage": "BACKTEST",
       "ok": true,
-      "summary": "Backtest 25 trades · total -3.3684% · win 40%",
+      "summary": "Backtest 25 trades · total -4.2947% · win 40%",
       "detail": {
         "trades": 25,
-        "totalReturnPct": -3.3684,
+        "totalReturnPct": -4.2947,
         "winRate": 0.4,
-        "maxDrawdownPct": 4.3986,
-        "sharpeProxy": -0.2261,
-        "endingEquityUsd": 96631.63
+        "maxDrawdownPct": 5.1835,
+        "sharpeProxy": -0.2421,
+        "endingEquityUsd": 95705.27
       }
     },
     {
@@ -96,24 +97,24 @@
     {
       "stage": "PAPER",
       "ok": true,
-      "summary": "Paper ledger equity $100371.28 · cash $90497.15",
+      "summary": "Paper ledger equity $99997.15 · cash $90497.15",
       "detail": {
         "mode": "PAPER",
         "cashUsd": 90497.15,
-        "equityUsd": 100371.28,
+        "equityUsd": 99997.15,
         "position": {
           "symbol": "NVDA",
           "shares": 60.637,
           "avgEntry": 156.7013,
-          "mark": 162.84,
-          "marketValue": 9874.13,
-          "unrealizedPnlUsd": 372.23
+          "mark": 156.67,
+          "marketValue": 9500,
+          "unrealizedPnlUsd": -1.9
         },
         "lastFill": {
           "side": "BUY",
           "shares": 60.637,
           "price": 156.7013,
-          "timestamp": "2026-12-03T01:08:04.426Z"
+          "timestamp": "2026-12-03T01:14:47.842Z"
         }
       }
     },
@@ -178,8 +179,8 @@
         "side": "SELL",
         "entryPrice": 214.13,
         "exitPrice": 217.09,
-        "returnPct": -1.3635,
-        "pnlUsd": -136.35
+        "returnPct": -1.3823,
+        "pnlUsd": -138.23
       },
       {
         "entryDate": "2026-10-19",
@@ -197,7 +198,7 @@
         "entryPrice": 216.47,
         "exitPrice": 221.97,
         "returnPct": 2.5408,
-        "pnlUsd": 253.66
+        "pnlUsd": 253.65
       },
       {
         "entryDate": "2026-10-21",
@@ -214,8 +215,8 @@
         "side": "SELL",
         "entryPrice": 212.21,
         "exitPrice": 210.96,
-        "returnPct": 0.5925,
-        "pnlUsd": 59.05
+        "returnPct": 0.589,
+        "pnlUsd": 58.7
       },
       {
         "entryDate": "2026-10-26",
@@ -233,7 +234,7 @@
         "entryPrice": 217.94,
         "exitPrice": 215.38,
         "returnPct": -1.1746,
-        "pnlUsd": -117.23
+        "pnlUsd": -117.22
       },
       {
         "entryDate": "2026-10-29",
@@ -241,8 +242,8 @@
         "side": "SELL",
         "entryPrice": 213.66,
         "exitPrice": 204.64,
-        "returnPct": 4.4077,
-        "pnlUsd": 439.37
+        "returnPct": 4.2217,
+        "pnlUsd": 420.81
       },
       {
         "entryDate": "2026-10-30",
@@ -250,8 +251,8 @@
         "side": "SELL",
         "entryPrice": 204.64,
         "exitPrice": 202.06,
-        "returnPct": 1.2768,
-        "pnlUsd": 127.68
+        "returnPct": 1.2608,
+        "pnlUsd": 126.08
       },
       {
         "entryDate": "2026-11-02",
@@ -259,8 +260,8 @@
         "side": "SELL",
         "entryPrice": 202.06,
         "exitPrice": 206.69,
-        "returnPct": -2.2401,
-        "pnlUsd": -224.01
+        "returnPct": -2.2914,
+        "pnlUsd": -229.14
       },
       {
         "entryDate": "2026-11-03",
@@ -269,7 +270,7 @@
         "entryPrice": 206.69,
         "exitPrice": 200.13,
         "returnPct": -3.1738,
-        "pnlUsd": -317.38
+        "pnlUsd": -317.37
       },
       {
         "entryDate": "2026-11-04",
@@ -277,8 +278,8 @@
         "side": "SELL",
         "entryPrice": 200.13,
         "exitPrice": 181.6,
-        "returnPct": 10.2037,
-        "pnlUsd": 1017.38
+        "returnPct": 9.259,
+        "pnlUsd": 922.92
       },
       {
         "entryDate": "2026-11-05",
@@ -286,8 +287,8 @@
         "side": "SELL",
         "entryPrice": 181.6,
         "exitPrice": 186.64,
-        "returnPct": -2.7004,
-        "pnlUsd": -270.04
+        "returnPct": -2.7753,
+        "pnlUsd": -277.53
       },
       {
         "entryDate": "2026-11-06",
@@ -304,8 +305,8 @@
         "side": "SELL",
         "entryPrice": 178.67,
         "exitPrice": 168.89,
-        "returnPct": 5.7908,
-        "pnlUsd": 579.08
+        "returnPct": 5.4738,
+        "pnlUsd": 546.81
       },
       {
         "entryDate": "2026-11-10",
@@ -313,8 +314,8 @@
         "side": "SELL",
         "entryPrice": 168.89,
         "exitPrice": 173.73,
-        "returnPct": -2.7859,
-        "pnlUsd": -278.59
+        "returnPct": -2.8658,
+        "pnlUsd": -286.58
       },
       {
         "entryDate": "2026-11-11",
@@ -332,7 +333,7 @@
         "entryPrice": 162.85,
         "exitPrice": 156.14,
         "returnPct": -4.1204,
-        "pnlUsd": -411.59
+        "pnlUsd": -410.9
       },
       {
         "entryDate": "2026-11-16",
@@ -340,8 +341,8 @@
         "side": "SELL",
         "entryPrice": 156.14,
         "exitPrice": 155.46,
-        "returnPct": 0.4374,
-        "pnlUsd": 43.51
+        "returnPct": 0.4355,
+        "pnlUsd": 43.25
       },
       {
         "entryDate": "2026-11-17",
@@ -350,7 +351,7 @@
         "entryPrice": 155.46,
         "exitPrice": 150.96,
         "returnPct": -2.8946,
-        "pnlUsd": -288.09
+        "pnlUsd": -287.6
       },
       {
         "entryDate": "2026-11-20",
@@ -358,8 +359,8 @@
         "side": "SELL",
         "entryPrice": 125.53,
         "exitPrice": 165.05,
-        "returnPct": -23.9443,
-        "pnlUsd": -2376.15
+        "returnPct": -31.4825,
+        "pnlUsd": -3118.91
       },
       {
         "entryDate": "2026-11-23",
@@ -368,7 +369,7 @@
         "entryPrice": 165.05,
         "exitPrice": 155.38,
         "returnPct": -5.8588,
-        "pnlUsd": -567.49
+        "pnlUsd": -562.15
       },
       {
         "entryDate": "2026-11-24",
@@ -376,8 +377,8 @@
         "side": "SELL",
         "entryPrice": 155.38,
         "exitPrice": 149.3,
-        "returnPct": 4.0723,
-        "pnlUsd": 392.14
+        "returnPct": 3.913,
+        "pnlUsd": 373.25
       },
       {
         "entryDate": "2026-11-25",
@@ -386,7 +387,7 @@
         "entryPrice": 149.3,
         "exitPrice": 150.49,
         "returnPct": 0.7971,
-        "pnlUsd": 77.06
+        "pnlUsd": 76.33
       },
       {
         "entryDate": "2026-11-27",
@@ -394,16 +395,16 @@
         "side": "SELL",
         "entryPrice": 150.49,
         "exitPrice": 152.55,
-        "returnPct": -1.3504,
-        "pnlUsd": -130.67
+        "returnPct": -1.3689,
+        "pnlUsd": -131.19
       }
     ],
     "winRate": 0.4,
-    "avgReturnPct": -1.3553,
-    "totalReturnPct": -3.3684,
-    "maxDrawdownPct": 4.3986,
-    "sharpeProxy": -0.2261,
-    "endingEquityUsd": 96631.63
+    "avgReturnPct": -1.7317,
+    "totalReturnPct": -4.2947,
+    "maxDrawdownPct": 5.1835,
+    "sharpeProxy": -0.2421,
+    "endingEquityUsd": 95705.27
   },
   "shadow": {
     "mode": "SHADOW",
@@ -417,25 +418,25 @@
     "feeUsd": 0.9502,
     "expectedPnlUsd": 371.28,
     "status": "FILLED_SHADOW",
-    "timestamp": "2026-12-03T01:08:04.426Z"
+    "timestamp": "2026-12-03T01:14:47.842Z"
   },
   "paper": {
     "mode": "PAPER",
     "cashUsd": 90497.15,
-    "equityUsd": 100371.28,
+    "equityUsd": 99997.15,
     "position": {
       "symbol": "NVDA",
       "shares": 60.637,
       "avgEntry": 156.7013,
-      "mark": 162.84,
-      "marketValue": 9874.13,
-      "unrealizedPnlUsd": 372.23
+      "mark": 156.67,
+      "marketValue": 9500,
+      "unrealizedPnlUsd": -1.9
     },
     "lastFill": {
       "side": "BUY",
       "shares": 60.637,
       "price": 156.7013,
-      "timestamp": "2026-12-03T01:08:04.426Z"
+      "timestamp": "2026-12-03T01:14:47.842Z"
     }
   },
   "liveGate": {
@@ -448,15 +449,17 @@
   },
   "verdict": {
     "existenceProven": true,
-    "nextAction": "Continue paper/shadow cycles; do not promote to Robinhood live yet."
+    "actionableTrade": true,
+    "completedPaperCycles": 1,
+    "nextAction": "Paper cycle 1/1000 complete. Continue cycles before Robinhood live."
   },
   "universeScan": [
     {
       "symbol": "SPY",
-      "expectedReturnPct": 0.0387,
-      "confidence": 0.6194,
-      "side": "HOLD",
-      "score": 0.023970779999999997
+      "expectedReturnPct": 1.0518,
+      "confidence": 0.95,
+      "side": "BUY",
+      "score": 0.99921
     },
     {
       "symbol": "QQQ",

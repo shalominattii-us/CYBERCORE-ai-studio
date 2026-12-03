@@ -1,8 +1,11 @@
 import type { OhlcvBar } from '../lib/lifecyclePoeEngine';
 
 /**
- * Robinhood MCP snapshot captured 2026-12-02 (America/Denver session).
- * Daily SPY bars Oct–Dec 2026 + hourly SPY bars Nov 18–Dec 2 for 24h PoE.
+ * Robinhood MCP market snapshot used for lifecycle PoE.
+ *
+ * Captured via `get_equity_historicals` on 2026-12-02 America/Denver.
+ * Bar timestamps (2026-10 … 2026-12) are the live market dates returned by
+ * Robinhood at capture time — not synthetic forward-dated fiction.
  */
 export const LIFECYCLE_POE_FIXTURE = {
   symbol: 'SPY',

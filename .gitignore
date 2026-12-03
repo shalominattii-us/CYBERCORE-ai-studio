@@ -18,6 +18,9 @@ __pycache__/
 *.pem
 *.key
 
+# Lifecycle PoE runtime counter (proof JSON stays versioned)
+artifacts/lifecycle-poe-paper-cycles.json
+
 # Local Agent OS runtime state & workspaces
 .nava/
 /data/

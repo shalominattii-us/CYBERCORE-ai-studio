@@ -10,7 +10,8 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "lifecycle-poe": "tsx scripts/run-lifecycle-poe.mjs"
+    "lifecycle-poe": "tsx scripts/run-lifecycle-poe.mjs",
+    "signal-stream": "tsx scripts/run-signal-stream.mjs"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
