@@ -24,6 +24,9 @@ const PAPER_CYCLES_PATH = path.resolve(process.cwd(), 'artifacts', 'lifecycle-po
 
 let latestProof: LifecycleProof | null = null;
 let latestStream: UniverseSignalStreamReport | null = null;
+let latestStreamAtMs = 0;
+let streamLoadPromise: Promise<UniverseSignalStreamReport | null> | null = null;
+const STREAM_CACHE_TTL_MS = 30 * 60 * 1000;
 
 function ensureArtifactDir(): void {
   const dir = path.dirname(ARTIFACT_PATH);
@@ -309,33 +312,56 @@ function persistStream(report: UniverseSignalStreamReport): { persisted: boolean
     };
     fs.writeFileSync(STREAM_ARTIFACT_PATH, `${JSON.stringify(slim, null, 2)}\n`, 'utf8');
     return { persisted: true, path: STREAM_ARTIFACT_PATH };
-  } catch {
+  } catch (err) {
+    console.error('Failed to persist stream artifact:', err);
     return { persisted: false, path: STREAM_ARTIFACT_PATH };
   }
+}
+
+function streamCacheFresh(): boolean {
+  return latestStream != null && Date.now() - latestStreamAtMs < STREAM_CACHE_TTL_MS;
+}
+
+function loadStreamFromDisk(): Promise<UniverseSignalStreamReport | null> {
+  if (streamCacheFresh()) return Promise.resolve(latestStream);
+  if (streamLoadPromise) return streamLoadPromise;
+
+  streamLoadPromise = Promise.resolve()
+    .then(() => {
+      if (!fs.existsSync(STREAM_ARTIFACT_PATH)) return null;
+      const raw = fs.readFileSync(STREAM_ARTIFACT_PATH, 'utf8');
+      return JSON.parse(raw) as UniverseSignalStreamReport;
+    })
+    .then((parsed) => {
+      if (parsed) {
+        latestStream = parsed;
+        latestStreamAtMs = Date.now();
+      }
+      return parsed;
+    })
+    .catch((err) => {
+      console.error('Failed to load stream artifact:', err);
+      return null;
+    })
+    .finally(() => {
+      streamLoadPromise = null;
+    });
+
+  return streamLoadPromise;
 }
 
 /**
  * GET /api/lifecycle-poe/stream
  */
-lifecyclePoeRouter.get('/stream', (_req: Request, res: Response) => {
-  if (!latestStream) {
-    try {
-      if (fs.existsSync(STREAM_ARTIFACT_PATH)) {
-        latestStream = JSON.parse(
-          fs.readFileSync(STREAM_ARTIFACT_PATH, 'utf8'),
-        ) as UniverseSignalStreamReport;
-      }
-    } catch {
-      // ignore
-    }
-  }
-  if (!latestStream) {
+lifecyclePoeRouter.get('/stream', async (_req: Request, res: Response) => {
+  const report = await loadStreamFromDisk();
+  if (!report) {
     res.status(404).json({
       error: 'No signal stream yet. POST /api/lifecycle-poe/stream first.',
     });
     return;
   }
-  res.json(latestStream);
+  res.json(report);
 });
 
 /**
@@ -354,21 +380,30 @@ lifecyclePoeRouter.post('/stream', (req: Request, res: Response) => {
     typeof body.orderNotionalUsd === 'number' && Number.isFinite(body.orderNotionalUsd)
       ? body.orderNotionalUsd
       : 10_000;
+  if (paperCashUsd <= 0) {
+    res.status(400).json({ error: 'paperCashUsd must be positive' });
+    return;
+  }
+  if (orderNotionalUsd <= 0) {
+    res.status(400).json({ error: 'orderNotionalUsd must be positive' });
+    return;
+  }
+
+  const knownSymbols: string[] = LIFECYCLE_POE_UNIVERSE.map((u) => u.symbol);
   const requestedSymbol =
     typeof body.symbol === 'string' && body.symbol.trim().length > 0
       ? body.symbol.trim().toUpperCase()
       : null;
+  if (requestedSymbol && !knownSymbols.includes(requestedSymbol)) {
+    res.status(400).json({
+      error: `Unknown symbol ${requestedSymbol}. Use one of ${knownSymbols.join(', ')}`,
+    });
+    return;
+  }
 
   const universe = requestedSymbol
     ? LIFECYCLE_POE_UNIVERSE.filter((u) => u.symbol === requestedSymbol)
     : LIFECYCLE_POE_UNIVERSE;
-
-  if (universe.length === 0) {
-    res.status(400).json({
-      error: `Unknown symbol ${requestedSymbol}. Use one of ${LIFECYCLE_POE_UNIVERSE.map((u) => u.symbol).join(', ')}`,
-    });
-    return;
-  }
 
   const report = runUniverseSignalStream(
     universe.map((u) => ({ symbol: u.symbol, dailyBars: [...u.dailyBars] })),
@@ -380,6 +415,7 @@ lifecyclePoeRouter.post('/stream', (req: Request, res: Response) => {
   );
 
   latestStream = report;
+  latestStreamAtMs = Date.now();
   const persistence = persistStream(report);
   res.json({ ...report, persistence });
 });

@@ -822,7 +822,12 @@ export function runSequentialTradeTest(
   const bars = cleanBars(dailyBars);
   const startingCashUsd = options?.startingCashUsd ?? DEFAULT_PAPER_CASH;
   const orderNotionalUsd = options?.orderNotionalUsd ?? DEFAULT_ORDER_NOTIONAL;
-  const warmupBars = Math.max(STREAM_WARMUP_BARS, options?.warmupBars ?? STREAM_WARMUP_BARS);
+  // Floor at STREAM_WARMUP_BARS so callers cannot under-warm the walk-forward.
+  const requestedWarmup =
+    typeof options?.warmupBars === 'number' && Number.isFinite(options.warmupBars)
+      ? Math.floor(options.warmupBars)
+      : STREAM_WARMUP_BARS;
+  const warmupBars = Math.max(STREAM_WARMUP_BARS, requestedWarmup);
   const generatedAt = new Date().toISOString();
 
   const signals: StreamSignal[] = [];
@@ -834,7 +839,9 @@ export function runSequentialTradeTest(
 
   for (let i = warmupBars - 1; i < bars.length; i += 1) {
     const history = bars.slice(0, i + 1);
-    // Daily-only path keeps the rolling horizon consistent (1 session ≈ 24h).
+    // Explicitly pass [] hourly: QQQ/NVDA fixtures have no hourly series, and SPY
+    // hourly would mix session vs multi-day horizons across the universe. Daily-only
+    // keeps every rolling forecast on the same 1-session ≈ 24h horizon.
     const prediction = predict24h(symbol, [], history);
     const strategy = decideStrategy(prediction, orderNotionalUsd);
     sequence += 1;
@@ -854,14 +861,17 @@ export function runSequentialTradeTest(
       equityAfterUsd = round(equity, 2);
     } else if (!hasExit || exitPrice == null) {
       outcome = 'OPEN';
-      equityAfterUsd = null;
+      // Carry mark-to-cash through open bars so the equity curve stays continuous.
+      equityAfterUsd = round(equity, 2);
     } else {
       const rawReturn =
         strategy.side === 'BUY'
           ? exitPrice / strategy.entryPrice - 1
           : (strategy.entryPrice - exitPrice) / strategy.entryPrice;
       realizedReturnPct = round(rawReturn * 100, 4);
-      const notional = Math.min(strategy.sizeUsd || orderNotionalUsd, equity * 0.25);
+      // sizeUsd is 0 only for HOLD; for BUY/SELL use sized notional (never || fallback).
+      const sizedNotional = strategy.sizeUsd > 0 ? strategy.sizeUsd : 0;
+      const notional = Math.min(sizedNotional, equity * 0.25);
       pnlUsd = round(notional * rawReturn, 2);
       equity = round(equity + pnlUsd, 2);
       equityAfterUsd = equity;
@@ -901,6 +911,7 @@ export function runSequentialTradeTest(
     };
     signals.push(signal);
 
+    // Record every bar (HOLD / OPEN / realized) for a continuous equity chart.
     if (equityAfterUsd != null) {
       equityCurve.push({ asOf: bars[i].beginsAt.slice(0, 10), equityUsd: equityAfterUsd });
     }
@@ -917,10 +928,9 @@ export function runSequentialTradeTest(
     .map((s) => s.realizedReturnPct)
     .filter((n): n is number => typeof n === 'number' && Number.isFinite(n));
 
+  // Only OPEN or actionable — never surface a HOLD as "latest projection".
   const latestForecast =
-    [...signals].reverse().find((s) => s.outcome === 'OPEN' || s.side !== 'HOLD') ??
-    signals[signals.length - 1] ??
-    null;
+    [...signals].reverse().find((s) => s.outcome === 'OPEN' || s.side !== 'HOLD') ?? null;
 
   return {
     mode: 'SEQUENTIAL_BACK_TO_BACK',

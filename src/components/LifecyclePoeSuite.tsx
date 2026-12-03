@@ -100,7 +100,7 @@ interface StreamSignalRow {
   exitPrice: number | null;
   realizedReturnPct: number | null;
   pnlUsd: number | null;
-  outcome: string;
+  outcome: 'WIN' | 'LOSS' | 'FLAT' | 'OPEN' | 'HOLD';
   projectionHit: boolean | null;
 }
 
@@ -241,7 +241,7 @@ export const LifecyclePoeSuite: React.FC = () => {
     stream?.stream.filter((s) => s.outcome === 'OPEN' && s.side !== 'HOLD') ?? [];
   const recentRealized =
     stream?.stream
-      .filter((s) => s.side !== 'HOLD' && s.outcome !== 'OPEN' && s.outcome !== 'HOLD')
+      .filter((s) => s.side !== 'HOLD' && s.outcome !== 'OPEN')
       .slice(-12)
       .reverse() ?? [];
 
@@ -418,7 +418,9 @@ export const LifecyclePoeSuite: React.FC = () => {
                     <span className="text-slate-500">
                       tgt {s.projectedTarget.toFixed(2)} / stop {s.projectedStop.toFixed(2)}
                     </span>
-                    <span className="text-slate-500">conf {s.confidence.toFixed(2)}</span>
+                    <span className="text-slate-500">
+                      conf {(s.confidence * 100).toFixed(0)}%
+                    </span>
                   </div>
                 ))}
               </div>

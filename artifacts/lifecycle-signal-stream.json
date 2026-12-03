@@ -1,6 +1,6 @@
 {
   "mode": "UNIVERSE_SIGNAL_STREAM",
-  "generatedAt": "2026-12-03T04:12:43.931Z",
+  "generatedAt": "2026-12-03T04:22:09.293Z",
   "timezoneLabel": "America/Denver",
   "dataSource": "robinhood-mcp:get_equity_historicals:sequential-stream",
   "startingCashUsd": 100000,
@@ -9,7 +9,7 @@
     {
       "mode": "SEQUENTIAL_BACK_TO_BACK",
       "symbol": "SPY",
-      "generatedAt": "2026-12-03T04:12:43.937Z",
+      "generatedAt": "2026-12-03T04:22:09.298Z",
       "barsUsed": 43,
       "warmupBars": 15,
       "startingCashUsd": 100000,
@@ -620,7 +620,7 @@
           "exitPrice": null,
           "realizedReturnPct": null,
           "pnlUsd": null,
-          "equityAfterUsd": null,
+          "equityAfterUsd": 100109.39,
           "outcome": "OPEN",
           "projectionHit": null,
           "rationale": [
@@ -753,6 +753,10 @@
         {
           "asOf": "2026-11-30",
           "equityUsd": 100109.39
+        },
+        {
+          "asOf": "2026-12-01",
+          "equityUsd": 100109.39
         }
       ],
       "latestForecast": {
@@ -772,7 +776,7 @@
         "exitPrice": null,
         "realizedReturnPct": null,
         "pnlUsd": null,
-        "equityAfterUsd": null,
+        "equityAfterUsd": 100109.39,
         "outcome": "OPEN",
         "projectionHit": null,
         "rationale": [
@@ -787,7 +791,7 @@
     {
       "mode": "SEQUENTIAL_BACK_TO_BACK",
       "symbol": "QQQ",
-      "generatedAt": "2026-12-03T04:12:43.938Z",
+      "generatedAt": "2026-12-03T04:22:09.299Z",
       "barsUsed": 43,
       "warmupBars": 15,
       "startingCashUsd": 100000,
@@ -1510,7 +1514,7 @@
           "exitPrice": null,
           "realizedReturnPct": null,
           "pnlUsd": null,
-          "equityAfterUsd": null,
+          "equityAfterUsd": 98853.69,
           "outcome": "OPEN",
           "projectionHit": null,
           "rationale": [
@@ -1643,6 +1647,10 @@
         {
           "asOf": "2026-11-30",
           "equityUsd": 98853.69
+        },
+        {
+          "asOf": "2026-12-01",
+          "equityUsd": 98853.69
         }
       ],
       "latestForecast": {
@@ -1662,7 +1670,7 @@
         "exitPrice": null,
         "realizedReturnPct": null,
         "pnlUsd": null,
-        "equityAfterUsd": null,
+        "equityAfterUsd": 98853.69,
         "outcome": "OPEN",
         "projectionHit": null,
         "rationale": [
@@ -1677,7 +1685,7 @@
     {
       "mode": "SEQUENTIAL_BACK_TO_BACK",
       "symbol": "NVDA",
-      "generatedAt": "2026-12-03T04:12:43.939Z",
+      "generatedAt": "2026-12-03T04:22:09.300Z",
       "barsUsed": 43,
       "warmupBars": 15,
       "startingCashUsd": 100000,
@@ -2400,7 +2408,7 @@
           "exitPrice": null,
           "realizedReturnPct": null,
           "pnlUsd": null,
-          "equityAfterUsd": null,
+          "equityAfterUsd": 94414.71,
           "outcome": "OPEN",
           "projectionHit": null,
           "rationale": [
@@ -2533,6 +2541,10 @@
         {
           "asOf": "2026-11-30",
           "equityUsd": 94414.71
+        },
+        {
+          "asOf": "2026-12-01",
+          "equityUsd": 94414.71
         }
       ],
       "latestForecast": {
@@ -2552,7 +2564,7 @@
         "exitPrice": null,
         "realizedReturnPct": null,
         "pnlUsd": null,
-        "equityAfterUsd": null,
+        "equityAfterUsd": 94414.71,
         "outcome": "OPEN",
         "projectionHit": null,
         "rationale": [
@@ -4571,7 +4583,7 @@
       "exitPrice": null,
       "realizedReturnPct": null,
       "pnlUsd": null,
-      "equityAfterUsd": null,
+      "equityAfterUsd": 94414.71,
       "outcome": "OPEN",
       "projectionHit": null,
       "rationale": [
@@ -4599,7 +4611,7 @@
       "exitPrice": null,
       "realizedReturnPct": null,
       "pnlUsd": null,
-      "equityAfterUsd": null,
+      "equityAfterUsd": 98853.69,
       "outcome": "OPEN",
       "projectionHit": null,
       "rationale": [
@@ -4627,7 +4639,7 @@
       "exitPrice": null,
       "realizedReturnPct": null,
       "pnlUsd": null,
-      "equityAfterUsd": null,
+      "equityAfterUsd": 100109.39,
       "outcome": "OPEN",
       "projectionHit": null,
       "rationale": [
