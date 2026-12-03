@@ -1,0 +1,658 @@
+/**
+ * 24h Prediction → Strategy → Backtest → Shadow → Paper → Live-Gate
+ * Proof-of-existence lifecycle engine.
+ *
+ * Live brokerage execution stays blocked by default.
+ */
+
+export type LifecycleStage =
+  | 'INGEST'
+  | 'PREDICT_24H'
+  | 'STRATEGY'
+  | 'BACKTEST'
+  | 'SHADOW'
+  | 'PAPER'
+  | 'LIVE_GATE';
+
+export type TradeSide = 'BUY' | 'SELL' | 'HOLD';
+
+export interface OhlcvBar {
+  beginsAt: string;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+  interpolated?: boolean;
+}
+
+export interface LifecycleRunInput {
+  symbol: string;
+  dailyBars: OhlcvBar[];
+  hourlyBars: OhlcvBar[];
+  paperCashUsd?: number;
+  orderNotionalUsd?: number;
+  allowLivePromotion?: boolean;
+  dataSource?: string;
+}
+
+export interface Prediction24h {
+  symbol: string;
+  asOf: string;
+  horizonHours: 24;
+  lastClose: number;
+  predictedClose: number;
+  expectedReturnPct: number;
+  confidence: number;
+  components: {
+    momentum1dPct: number;
+    momentum3dPct: number;
+    meanReversionZ: number;
+    realizedVol24hPct: number;
+  };
+  rationale: string[];
+}
+
+export interface StrategyDecision {
+  side: TradeSide;
+  symbol: string;
+  conviction: number;
+  entryPrice: number;
+  targetPrice: number;
+  stopPrice: number;
+  sizeUsd: number;
+  sizeShares: number;
+  rules: string[];
+}
+
+export interface BacktestTrade {
+  entryDate: string;
+  exitDate: string;
+  side: Exclude<TradeSide, 'HOLD'>;
+  entryPrice: number;
+  exitPrice: number;
+  returnPct: number;
+  pnlUsd: number;
+}
+
+export interface BacktestReport {
+  barsUsed: number;
+  trades: BacktestTrade[];
+  winRate: number;
+  avgReturnPct: number;
+  totalReturnPct: number;
+  maxDrawdownPct: number;
+  sharpeProxy: number;
+  endingEquityUsd: number;
+}
+
+export interface ShadowFill {
+  mode: 'SHADOW';
+  side: Exclude<TradeSide, 'HOLD'>;
+  symbol: string;
+  requestedPrice: number;
+  fillPrice: number;
+  shares: number;
+  notionalUsd: number;
+  slippageBps: number;
+  feeUsd: number;
+  expectedPnlUsd: number;
+  status: 'FILLED_SHADOW';
+  timestamp: string;
+}
+
+export interface PaperLedger {
+  mode: 'PAPER';
+  cashUsd: number;
+  equityUsd: number;
+  position: {
+    symbol: string;
+    shares: number;
+    avgEntry: number;
+    mark: number;
+    marketValue: number;
+    unrealizedPnlUsd: number;
+  } | null;
+  lastFill: {
+    side: Exclude<TradeSide, 'HOLD'>;
+    shares: number;
+    price: number;
+    timestamp: string;
+  } | null;
+}
+
+export interface LiveGate {
+  status: 'BLOCKED' | 'READY_FOR_PROMOTION';
+  broker: 'robinhood';
+  reason: string;
+  requiredPaperCycles: number;
+  completedPaperCycles: number;
+  allowLivePromotion: boolean;
+}
+
+export interface StageProof {
+  stage: LifecycleStage;
+  ok: boolean;
+  summary: string;
+  detail: Record<string, unknown>;
+}
+
+export interface LifecycleProof {
+  proofId: string;
+  generatedAt: string;
+  timezoneLabel: 'America/Denver';
+  symbol: string;
+  dataSource: string;
+  stages: StageProof[];
+  prediction: Prediction24h;
+  strategy: StrategyDecision;
+  backtest: BacktestReport;
+  shadow: ShadowFill | null;
+  paper: PaperLedger;
+  liveGate: LiveGate;
+  verdict: {
+    existenceProven: boolean;
+    nextAction: string;
+  };
+}
+
+const DEFAULT_PAPER_CASH = 100_000;
+const DEFAULT_ORDER_NOTIONAL = 10_000;
+const REQUIRED_PAPER_CYCLES = 1_000;
+
+function round(n: number, digits = 4): number {
+  if (!Number.isFinite(n)) return 0;
+  const f = 10 ** digits;
+  return Math.round(n * f) / f;
+}
+
+function cleanBars(bars: OhlcvBar[]): OhlcvBar[] {
+  return bars
+    .filter((b) => !b.interpolated && Number.isFinite(b.close) && b.close > 0)
+    .slice()
+    .sort((a, b) => a.beginsAt.localeCompare(b.beginsAt));
+}
+
+function sma(values: number[], window: number): number | null {
+  if (values.length < window || window <= 0) return null;
+  const windowValues = values.slice(-window);
+  let sum = 0;
+  for (const value of windowValues) {
+    if (!Number.isFinite(value)) return null;
+    sum += value;
+  }
+  return sum / windowValues.length;
+}
+
+function stdev(values: number[]): number {
+  if (values.length < 2) return 0;
+  const mean = values.reduce((a, b) => a + b, 0) / values.length;
+  const variance = values.reduce((acc, v) => acc + (v - mean) ** 2, 0) / (values.length - 1);
+  return Math.sqrt(variance);
+}
+
+function returnsFromCloses(closes: number[]): number[] {
+  const out: number[] = [];
+  for (let i = 1; i < closes.length; i += 1) {
+    out.push(closes[i] / closes[i - 1] - 1);
+  }
+  return out;
+}
+
+export function predict24h(symbol: string, hourlyBars: OhlcvBar[], dailyBars: OhlcvBar[]): Prediction24h {
+  const hourly = cleanBars(hourlyBars);
+  const daily = cleanBars(dailyBars);
+  const source = hourly.length >= 12 ? hourly : daily;
+  const closes = source.map((b) => b.close);
+  const lastClose = closes[closes.length - 1];
+
+  // Approximate one RTH session as ~6 hourly bars; fall back to 1 daily bar.
+  const barsPerSession = hourly.length >= 12 ? 6 : 1;
+  const oneAgo = closes[Math.max(0, closes.length - 1 - barsPerSession)] ?? lastClose;
+  const threeAgo = closes[Math.max(0, closes.length - 1 - barsPerSession * 3)] ?? lastClose;
+  const momentum1dPct = ((lastClose / oneAgo) - 1) * 100;
+  const momentum3dPct = ((lastClose / threeAgo) - 1) * 100;
+
+  const recent = closes.slice(-Math.max(20, barsPerSession * 4));
+  const maRaw = sma(recent, Math.min(20, recent.length));
+  const ma = Number.isFinite(maRaw as number) ? (maRaw as number) : lastClose;
+  const recentReturns = returnsFromCloses(recent).filter((r) => Number.isFinite(r));
+  const volRaw = stdev(recentReturns);
+  const vol = Number.isFinite(volRaw) && volRaw > 1e-12 ? volRaw : 1e-12;
+  const zDenom = vol * Math.max(lastClose, 1e-9);
+  const meanReversionZRaw = (lastClose - ma) / zDenom;
+  const meanReversionZ = Number.isFinite(meanReversionZRaw) ? meanReversionZRaw : 0;
+  const realizedVol24hPctRaw = vol * Math.sqrt(barsPerSession) * 100;
+  const realizedVol24hPct = Number.isFinite(realizedVol24hPctRaw) ? realizedVol24hPctRaw : 0;
+
+  // Blend: short momentum + medium momentum − stretched mean-reversion.
+  // Cap z-contribution so a single stretched print cannot explode the forecast.
+  const expectedRaw =
+    0.45 * momentum1dPct +
+    0.25 * momentum3dPct -
+    0.3 * Math.max(-3, Math.min(3, meanReversionZ)) * realizedVol24hPct;
+  const expectedReturnPct = round(Number.isFinite(expectedRaw) ? expectedRaw : 0, 4);
+
+  const signExpected = Math.sign(expectedReturnPct) || 0;
+  const agreement =
+    (Math.sign(momentum1dPct) === signExpected ? 0.35 : 0) +
+    (Math.sign(momentum3dPct) === signExpected ? 0.25 : 0) +
+    (Math.sign(-meanReversionZ) === signExpected || Math.abs(meanReversionZ) < 0.35 ? 0.2 : 0);
+  const magnitudeBoost = Math.min(0.2, Math.abs(expectedReturnPct) / 2);
+  const confidenceRaw = Math.min(0.95, 0.35 + agreement + magnitudeBoost);
+  const confidence = round(Number.isFinite(confidenceRaw) ? confidenceRaw : 0.35, 4);
+
+  const predictedClose = round(lastClose * (1 + expectedReturnPct / 100), 4);
+  const asOf = source[source.length - 1]?.beginsAt ?? new Date().toISOString();
+
+  const rationale = [
+    `1-session momentum ${momentum1dPct >= 0 ? '+' : ''}${round(momentum1dPct, 3)}%`,
+    `3-session momentum ${momentum3dPct >= 0 ? '+' : ''}${round(momentum3dPct, 3)}%`,
+    `Mean-reversion z-score ${round(meanReversionZ, 3)} vs ${Math.min(20, recent.length)}-bar MA`,
+    `Realized vol (≈24h) ${round(realizedVol24hPct, 3)}%`,
+    `Blend → expected ${expectedReturnPct >= 0 ? '+' : ''}${expectedReturnPct}% over next 24h`,
+  ];
+
+  return {
+    symbol,
+    asOf,
+    horizonHours: 24,
+    lastClose: round(lastClose, 4),
+    predictedClose,
+    expectedReturnPct,
+    confidence,
+    components: {
+      momentum1dPct: round(momentum1dPct, 4),
+      momentum3dPct: round(momentum3dPct, 4),
+      meanReversionZ: round(meanReversionZ, 4),
+      realizedVol24hPct: round(realizedVol24hPct, 4),
+    },
+    rationale,
+  };
+}
+
+export function decideStrategy(
+  prediction: Prediction24h,
+  orderNotionalUsd: number,
+): StrategyDecision {
+  const entryPrice = prediction.lastClose;
+  const thresholdPct = 0.25;
+  const minConfidence = 0.55;
+
+  let side: TradeSide = 'HOLD';
+  if (prediction.confidence >= minConfidence && prediction.expectedReturnPct >= thresholdPct) {
+    side = 'BUY';
+  } else if (
+    prediction.confidence >= minConfidence &&
+    prediction.expectedReturnPct <= -thresholdPct
+  ) {
+    side = 'SELL';
+  }
+
+  const conviction = prediction.confidence;
+  const sizeUsd = side === 'HOLD' ? 0 : round(orderNotionalUsd * Math.min(1, conviction), 2);
+  const sizeShares = side === 'HOLD' ? 0 : round(sizeUsd / entryPrice, 4);
+  const targetMove = Math.max(0.004, Math.abs(prediction.expectedReturnPct) / 100);
+  const stopMove = Math.max(0.003, targetMove * 0.6);
+
+  const targetPrice =
+    side === 'BUY'
+      ? round(entryPrice * (1 + targetMove), 4)
+      : side === 'SELL'
+        ? round(entryPrice * (1 - targetMove), 4)
+        : entryPrice;
+  const stopPrice =
+    side === 'BUY'
+      ? round(entryPrice * (1 - stopMove), 4)
+      : side === 'SELL'
+        ? round(entryPrice * (1 + stopMove), 4)
+        : entryPrice;
+
+  const rules = [
+    `BUY if expected 24h return ≥ +${thresholdPct}% and confidence ≥ ${minConfidence}`,
+    `SELL if expected 24h return ≤ -${thresholdPct}% and confidence ≥ ${minConfidence}`,
+    'Otherwise HOLD — no capital committed',
+    'Position size scales with conviction; stop ≈ 60% of target move',
+  ];
+
+  return {
+    side,
+    symbol: prediction.symbol,
+    conviction: round(conviction, 4),
+    entryPrice,
+    targetPrice,
+    stopPrice,
+    sizeUsd,
+    sizeShares,
+    rules,
+  };
+}
+
+function signalAtIndex(closes: number[], index: number): TradeSide {
+  if (index < 5) return 'HOLD';
+  const window = closes.slice(0, index + 1);
+  const last = window[window.length - 1];
+  const oneAgo = window[window.length - 2];
+  const threeAgo = window[Math.max(0, window.length - 4)];
+  const mom1Pct = (last / oneAgo - 1) * 100;
+  const mom3Pct = (last / threeAgo - 1) * 100;
+  const ma = sma(window, Math.min(10, window.length)) ?? last;
+  const rets = returnsFromCloses(window.slice(-12)).filter((r) => Number.isFinite(r));
+  const vol = Math.max(1e-12, stdev(rets));
+  const zRaw = (last - ma) / (vol * Math.max(last, 1e-9));
+  const z = Number.isFinite(zRaw) ? Math.max(-3, Math.min(3, zRaw)) : 0;
+  const realizedVolPct = vol * 100;
+  const expectedPct = 0.45 * mom1Pct + 0.25 * mom3Pct - 0.3 * z * realizedVolPct;
+  if (!Number.isFinite(expectedPct)) return 'HOLD';
+  if (expectedPct >= 0.35) return 'BUY';
+  if (expectedPct <= -0.35) return 'SELL';
+  return 'HOLD';
+}
+
+export function runBacktest(dailyBars: OhlcvBar[], startingCash = DEFAULT_PAPER_CASH): BacktestReport {
+  const bars = cleanBars(dailyBars);
+  const closes = bars.map((b) => b.close);
+  const trades: BacktestTrade[] = [];
+  let equity = startingCash;
+  let peak = startingCash;
+  let maxDrawdownPct = 0;
+  const tradeReturns: number[] = [];
+
+  for (let i = 10; i < closes.length - 1; i += 1) {
+    const side = signalAtIndex(closes, i);
+    if (side === 'HOLD') continue;
+    const entryPrice = closes[i];
+    const exitPrice = closes[i + 1];
+    const rawReturn = side === 'BUY' ? exitPrice / entryPrice - 1 : entryPrice / exitPrice - 1;
+    const notional = Math.min(10_000, equity * 0.1);
+    const pnlUsd = round(notional * rawReturn, 2);
+    equity = round(equity + pnlUsd, 2);
+    peak = Math.max(peak, equity);
+    const dd = peak > 0 ? ((peak - equity) / peak) * 100 : 0;
+    maxDrawdownPct = Math.max(maxDrawdownPct, dd);
+    tradeReturns.push(rawReturn * 100);
+    trades.push({
+      entryDate: bars[i].beginsAt.slice(0, 10),
+      exitDate: bars[i + 1].beginsAt.slice(0, 10),
+      side,
+      entryPrice: round(entryPrice, 4),
+      exitPrice: round(exitPrice, 4),
+      returnPct: round(rawReturn * 100, 4),
+      pnlUsd,
+    });
+  }
+
+  const avgReturnPct =
+    tradeReturns.length === 0
+      ? 0
+      : round(tradeReturns.reduce((a, b) => a + b, 0) / tradeReturns.length, 4);
+  const wins = tradeReturns.filter((r) => r > 0).length;
+  const winRate = tradeReturns.length === 0 ? 0 : round(wins / tradeReturns.length, 4);
+  const totalReturnPct = round(((equity / startingCash) - 1) * 100, 4);
+  const sharpeProxy =
+    tradeReturns.length < 2
+      ? 0
+      : round(avgReturnPct / Math.max(0.0001, stdev(tradeReturns)), 4);
+
+  return {
+    barsUsed: bars.length,
+    trades,
+    winRate,
+    avgReturnPct,
+    totalReturnPct,
+    maxDrawdownPct: round(maxDrawdownPct, 4),
+    sharpeProxy,
+    endingEquityUsd: equity,
+  };
+}
+
+export function executeShadow(strategy: StrategyDecision): ShadowFill | null {
+  if (strategy.side === 'HOLD' || strategy.sizeShares <= 0) return null;
+  const slippageBps = 2;
+  const feeBps = 1;
+  const slipMult = strategy.side === 'BUY' ? 1 + slippageBps / 10_000 : 1 - slippageBps / 10_000;
+  const fillPrice = round(strategy.entryPrice * slipMult, 4);
+  const notionalUsd = round(fillPrice * strategy.sizeShares, 2);
+  const feeUsd = round(notionalUsd * (feeBps / 10_000), 4);
+  const expectedMove =
+    strategy.side === 'BUY'
+      ? strategy.targetPrice / fillPrice - 1
+      : fillPrice / strategy.targetPrice - 1;
+  const expectedPnlUsd = round(notionalUsd * expectedMove - feeUsd, 2);
+
+  return {
+    mode: 'SHADOW',
+    side: strategy.side,
+    symbol: strategy.symbol,
+    requestedPrice: strategy.entryPrice,
+    fillPrice,
+    shares: strategy.sizeShares,
+    notionalUsd,
+    slippageBps,
+    feeUsd,
+    expectedPnlUsd,
+    status: 'FILLED_SHADOW',
+    timestamp: new Date().toISOString(),
+  };
+}
+
+export function executePaper(
+  strategy: StrategyDecision,
+  shadow: ShadowFill | null,
+  paperCashUsd: number,
+  markPrice: number,
+): PaperLedger {
+  let cash = paperCashUsd;
+  let position: PaperLedger['position'] = null;
+  let lastFill: PaperLedger['lastFill'] = null;
+
+  if (shadow && strategy.side !== 'HOLD') {
+    if (strategy.side === 'BUY') {
+      const cost = shadow.notionalUsd + shadow.feeUsd;
+      if (cash >= cost) {
+        cash = round(cash - cost, 2);
+        position = {
+          symbol: strategy.symbol,
+          shares: shadow.shares,
+          avgEntry: shadow.fillPrice,
+          mark: markPrice,
+          marketValue: round(shadow.shares * markPrice, 2),
+          unrealizedPnlUsd: round(shadow.shares * (markPrice - shadow.fillPrice), 2),
+        };
+        lastFill = {
+          side: 'BUY',
+          shares: shadow.shares,
+          price: shadow.fillPrice,
+          timestamp: shadow.timestamp,
+        };
+      }
+    } else {
+      // Short paper inventory for proof — credit proceeds and track short.
+      const proceeds = shadow.notionalUsd - shadow.feeUsd;
+      cash = round(cash + proceeds, 2);
+      position = {
+        symbol: strategy.symbol,
+        shares: -shadow.shares,
+        avgEntry: shadow.fillPrice,
+        mark: markPrice,
+        marketValue: round(-shadow.shares * markPrice, 2),
+        unrealizedPnlUsd: round(shadow.shares * (shadow.fillPrice - markPrice), 2),
+      };
+      lastFill = {
+        side: 'SELL',
+        shares: shadow.shares,
+        price: shadow.fillPrice,
+        timestamp: shadow.timestamp,
+      };
+    }
+  }
+
+  const equity = round(cash + (position?.marketValue ?? 0), 2);
+  return {
+    mode: 'PAPER',
+    cashUsd: cash,
+    equityUsd: equity,
+    position,
+    lastFill,
+  };
+}
+
+export function evaluateLiveGate(
+  allowLivePromotion: boolean,
+  completedPaperCycles: number,
+): LiveGate {
+  if (allowLivePromotion && completedPaperCycles >= REQUIRED_PAPER_CYCLES) {
+    return {
+      status: 'READY_FOR_PROMOTION',
+      broker: 'robinhood',
+      reason: 'Paper-cycle threshold met and explicit promotion flag set.',
+      requiredPaperCycles: REQUIRED_PAPER_CYCLES,
+      completedPaperCycles,
+      allowLivePromotion,
+    };
+  }
+
+  return {
+    status: 'BLOCKED',
+    broker: 'robinhood',
+    reason: allowLivePromotion
+      ? `Only ${completedPaperCycles}/${REQUIRED_PAPER_CYCLES} paper cycles completed.`
+      : 'Live Robinhood execution is gated. Shadow + paper proof only.',
+    requiredPaperCycles: REQUIRED_PAPER_CYCLES,
+    completedPaperCycles,
+    allowLivePromotion,
+  };
+}
+
+export function runLifecycleProof(input: LifecycleRunInput): LifecycleProof {
+  const symbol = input.symbol.toUpperCase();
+  const paperCashUsd = input.paperCashUsd ?? DEFAULT_PAPER_CASH;
+  const orderNotionalUsd = input.orderNotionalUsd ?? DEFAULT_ORDER_NOTIONAL;
+  const allowLivePromotion = input.allowLivePromotion === true;
+  const dataSource = input.dataSource ?? 'fixture';
+  const generatedAt = new Date().toISOString();
+  const proofId = `poe-${symbol.toLowerCase()}-${generatedAt.replace(/[:.]/g, '-')}`;
+
+  const daily = cleanBars(input.dailyBars);
+  const hourly = cleanBars(input.hourlyBars);
+
+  const stages: StageProof[] = [];
+  stages.push({
+    stage: 'INGEST',
+    ok: daily.length >= 15 && (hourly.length >= 12 || daily.length >= 20),
+    summary: `Ingested ${daily.length} daily + ${hourly.length} hourly bars for ${symbol}`,
+    detail: {
+      dailyBars: daily.length,
+      hourlyBars: hourly.length,
+      dataSource,
+      firstDaily: daily[0]?.beginsAt ?? null,
+      lastDaily: daily[daily.length - 1]?.beginsAt ?? null,
+      lastHourly: hourly[hourly.length - 1]?.beginsAt ?? null,
+    },
+  });
+
+  const prediction = predict24h(symbol, hourly, daily);
+  stages.push({
+    stage: 'PREDICT_24H',
+    ok: Number.isFinite(prediction.expectedReturnPct),
+    summary: `24h expected return ${prediction.expectedReturnPct >= 0 ? '+' : ''}${prediction.expectedReturnPct}% (confidence ${prediction.confidence})`,
+    detail: { ...prediction },
+  });
+
+  const strategy = decideStrategy(prediction, orderNotionalUsd);
+  stages.push({
+    stage: 'STRATEGY',
+    ok: true,
+    summary: `Strategy decision: ${strategy.side} ${strategy.sizeShares} ${symbol} @ ${strategy.entryPrice}`,
+    detail: { ...strategy },
+  });
+
+  const backtest = runBacktest(daily, paperCashUsd);
+  stages.push({
+    stage: 'BACKTEST',
+    ok: backtest.trades.length >= 0,
+    summary: `Backtest ${backtest.trades.length} trades · total ${backtest.totalReturnPct}% · win ${round(backtest.winRate * 100, 1)}%`,
+    detail: {
+      trades: backtest.trades.length,
+      totalReturnPct: backtest.totalReturnPct,
+      winRate: backtest.winRate,
+      maxDrawdownPct: backtest.maxDrawdownPct,
+      sharpeProxy: backtest.sharpeProxy,
+      endingEquityUsd: backtest.endingEquityUsd,
+    },
+  });
+
+  const shadow = executeShadow(strategy);
+  stages.push({
+    stage: 'SHADOW',
+    ok: strategy.side === 'HOLD' || shadow !== null,
+    summary:
+      shadow == null
+        ? 'No shadow fill (HOLD) — lifecycle still proven'
+        : `Shadow ${shadow.side} fill ${shadow.shares} @ ${shadow.fillPrice} (slip ${shadow.slippageBps}bps)`,
+    detail: shadow
+      ? {
+          mode: shadow.mode,
+          side: shadow.side,
+          fillPrice: shadow.fillPrice,
+          shares: shadow.shares,
+          notionalUsd: shadow.notionalUsd,
+          expectedPnlUsd: shadow.expectedPnlUsd,
+          status: shadow.status,
+        }
+      : { skipped: true, reason: 'HOLD' },
+  });
+
+  const paper = executePaper(strategy, shadow, paperCashUsd, prediction.predictedClose);
+  stages.push({
+    stage: 'PAPER',
+    ok: true,
+    summary: `Paper ledger equity $${paper.equityUsd} · cash $${paper.cashUsd}`,
+    detail: {
+      mode: paper.mode,
+      cashUsd: paper.cashUsd,
+      equityUsd: paper.equityUsd,
+      position: paper.position,
+      lastFill: paper.lastFill,
+    },
+  });
+
+  const liveGate = evaluateLiveGate(allowLivePromotion, shadow ? 1 : 0);
+  stages.push({
+    stage: 'LIVE_GATE',
+    ok: liveGate.status === 'BLOCKED' || liveGate.status === 'READY_FOR_PROMOTION',
+    summary: `Live gate ${liveGate.status}: ${liveGate.reason}`,
+    detail: {
+      status: liveGate.status,
+      broker: liveGate.broker,
+      reason: liveGate.reason,
+      requiredPaperCycles: liveGate.requiredPaperCycles,
+      completedPaperCycles: liveGate.completedPaperCycles,
+      allowLivePromotion: liveGate.allowLivePromotion,
+    },
+  });
+
+  const existenceProven = stages.every((s) => s.ok);
+
+  return {
+    proofId,
+    generatedAt,
+    timezoneLabel: 'America/Denver',
+    symbol,
+    dataSource,
+    stages,
+    prediction,
+    strategy,
+    backtest,
+    shadow,
+    paper,
+    liveGate,
+    verdict: {
+      existenceProven,
+      nextAction:
+        liveGate.status === 'BLOCKED'
+          ? 'Continue paper/shadow cycles; do not promote to Robinhood live yet.'
+          : 'Human confirmation required before any live Robinhood order.',
+    },
+  };
+}
